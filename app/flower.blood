@@ -1,0 +1,161 @@
+/// The flower. It has a petal for every tenth of the way, and loses them one by one.
+namespace pluckapp
+
+pub const PETALS: u64 = 10
+const TAU: f64 = 6.283185307179586
+
+@derive(Copy)
+pub struct Petal {
+    /// How much of it has grown, and how fast that changes.
+    grown: f64 = 0.0
+    speed: f64 = 0.0
+    on: bool = true
+    /// Where it is once it has come off, from the middle of the flower as it was then.
+    x: f64 = 0.0
+    y: f64 = 0.0
+    vx: f64 = 0.0
+    vy: f64 = 0.0
+    turn: f64 = 0.0
+    spin: f64 = 0.0
+    size: f64 = 0.0
+    gone: f64 = 9.0
+}
+
+pub struct Flower {
+    pub all: Vec<Petal> = []
+    /// Where it stands, how large it is, and where it is going.
+    pub x: f64 = 180.0
+    pub y: f64 = 168.0
+    pub r: f64 = 0.0
+    pub tx: f64 = 180.0
+    pub ty: f64 = 168.0
+    pub tr: f64 = 78.0
+    vx: f64 = 0.0
+    vy: f64 = 0.0
+    vr: f64 = 0.0
+    /// It goes round while something is being looked for.
+    pub busy: bool = false
+    whirl: f64 = 0.0
+    turn: f64 = 0.0
+    t: f64 = 0.0
+    /// How lively it is: it comes to rest when nobody is there.
+    pub life: f64 = 1.0
+    pub tint: u32 = 0xf2a2b4
+    shown: u32 = 0xf2a2b4
+}
+
+pub fn new_flower() -> Flower { let f = Flower {}; for i in 0..PETALS { f.all.push(Petal { grown: 0.0 - i.to_f64() * 0.12 }) }; f }
+
+priv fn pull(mut x: f64, mut v: f64, to: f64, dt: f64, stiff: f64, drag: f64) { v += ((to - x) * stiff - v * drag) * dt; x += v * dt }
+
+fn Flower.angle(f: Flower, i: u64) -> f64 { f.turn + i.to_f64() / PETALS.to_f64() * TAU - TAU / 4.0 }
+
+/// Lets petal `i` come off.
+pub fn Flower.drop(mut f: Flower, i: u64) {
+    if !f.all[i].on { return }
+    let a = f.angle(i)
+    let p = f.all[i]
+    let k = i.to_f64()
+    f.all[i] = Petal { on: false, x: f.x, y: f.y, vx: a.cos() * 46.0 + (k * 2.7).sin() * 14.0, vy: a.sin() * 40.0 - 34.0, turn: a, spin: (k * 1.9).cos() * 1.9, size: f.r * std.f64.max(p.grown, 0.0), gone: 0.0 }
+}
+/// Keeps `n` petals, and lets the others go in order.
+pub fn Flower.keep(mut f: Flower, n: u64) { for i in 0..PETALS { if i < PETALS - std.num.min(n, PETALS) { f.drop(i) } } }
+pub fn Flower.grow(mut f: Flower) { let k = 0.0; for i in 0..PETALS { if !f.all[i].on { f.all[i].on = true; f.all[i].grown = 0.0 - k; f.all[i].speed = 0.0; k += 0.09 } } }
+pub fn Flower.holds(f: Flower, x: f64, y: f64) -> bool { let (dx, dy) = (x - f.x, y - f.y); (dx * dx + dy * dy).sqrt() < f.r }
+/// The petal that lies in this direction.
+pub fn Flower.nearest(f: Flower, x: f64, y: f64) -> Option<u64> {
+    let best: Option<u64> = .None
+    let far = 9.0
+    let a = std.f64.atan2(y - f.y, x - f.x)
+    for i in 0..PETALS { if f.all[i].on && f.all[i].grown > 0.6 { let d = (1.0 - (f.angle(i) - a).cos()).abs(); if d < far { far = d; best = .Some(i) } } }
+    best
+}
+
+/// True while anything of it moves.
+pub fn Flower.step(mut f: Flower, dt: f64, still: bool) -> bool {
+    let (tx, ty, tr) = (f.tx, f.ty, f.tr)
+    if still {
+        f.x = tx; f.y = ty; f.r = tr; f.shown = f.tint
+        for p in mut f.all { if p.on { p.grown = 1.0 } else { p.gone = 9.0 } }
+        return false
+    }
+    pull(mut f.x, mut f.vx, tx, dt, 150.0, 21.0)
+    pull(mut f.y, mut f.vy, ty, dt, 150.0, 21.0)
+    pull(mut f.r, mut f.vr, tr, dt, 170.0, 20.0)
+    f.t += dt * f.life
+    f.whirl += ((if f.busy { 1.0 } else { 0.0 }) - f.whirl) * std.f64.min(dt * 4.0, 1.0)
+    f.turn += dt * f.whirl * 1.5
+    f.shown = mix(f.shown, f.tint, std.f64.min(dt * 5.0, 1.0))
+    let on = f.busy || f.whirl > 0.01 || f.life > 0.01 || (f.r - tr).abs() > 0.05 || (f.x - tx).abs() > 0.05 || (f.y - ty).abs() > 0.05
+    for p in mut f.all {
+        if p.on {
+            if p.grown < 0.0 { p.grown = std.f64.min(p.grown + dt, 0.0); on = true; continue }
+            let q = p
+            pull(mut q.grown, mut q.speed, 1.0, dt, 210.0, 15.0)
+            p = q
+            if (p.grown - 1.0).abs() > 0.002 || p.speed.abs() > 0.01 { on = true }
+        } else if p.gone < 5.0 {
+            p.gone += dt
+            // It falls like something light: slower than a stone, and from side to side.
+            p.vy += (240.0 - p.vy * 2.3) * dt
+            p.vx += ((p.gone * 4.2 + p.spin * 3.0).sin() * 190.0 - p.vx * 1.6) * dt
+            p.x += p.vx * dt
+            p.y += p.vy * dt
+            p.turn += (p.spin + (p.gone * 4.2).cos() * 1.3) * dt
+            on = true
+        }
+    }
+    on
+}
+
+pub fn mix(a: u32, b: u32, t: f64) -> u32 { (part(a, b, t, 16) << 16) | (part(a, b, t, 8) << 8) | part(a, b, t, 0) }
+priv fn part(a: u32, b: u32, t: f64, sh: u32) -> u32 { let x = ((a >> sh) & 255).to_f64(); let y = ((b >> sh) & 255).to_f64(); let v = x + (y - x) * t; (if y > x { v.ceil() } else { v.floor() }).to_u32() }
+pub fn ink(c: u32, a: f64) -> ui.Color { ui.Color.from_rgb(c, a.to_f32()) }
+
+/// How wide a petal is along its length: narrow where it holds on, round at its end.
+const SHAPE: [(f64, f64); 8] = [(0.2, 0.1), (0.32, 0.2), (0.44, 0.29), (0.56, 0.355), (0.67, 0.385), (0.76, 0.375), (0.82, 0.34), (0.86, 0.3)]
+
+priv fn petal(mut c: ui.canvas.Ctx, x: f64, y: f64, a: f64, bend: f64, r: f64, tint: u32) {
+    if r < 1.0 { return }
+    let dark = mix(tint, 0x7a2440, 0.22)
+    let pale = mix(tint, 0xffffff, 0.42)
+    for pass in 0..2u64 {
+        let more = if pass == 0 { std.f64.min(r * 0.035, 1.6) } else { 0.0 }
+        for i in 1..SHAPE.len() {
+            let (s0, _) = SHAPE[i - 1]
+            let (s1, w) = SHAPE[i]
+            let (a0, a1) = (a + bend * s0, a + bend * s1)
+            let st = ui.canvas.StrokeStyle { width: (w * r + more * 2.0).to_f32(), ink: ink(if pass == 0 { dark } else { mix(tint, pale, std.f64.max(s1 - 0.4, 0.0) * 1.3) }, 1.0), caps: 1 }
+            c.line(ui.canvas.Pt.new((x + a0.cos() * s0 * r).to_f32(), (y + a0.sin() * s0 * r).to_f32()), ui.canvas.Pt.new((x + a1.cos() * s1 * r).to_f32(), (y + a1.sin() * s1 * r).to_f32()), st)
+        }
+    }
+    // The fold down the middle.
+    let (b0, b1) = (a + bend * 0.3, a + bend * 0.66)
+    if r > 24.0 { c.line(ui.canvas.Pt.new((x + b0.cos() * 0.3 * r).to_f32(), (y + b0.sin() * 0.3 * r).to_f32()), ui.canvas.Pt.new((x + b1.cos() * 0.68 * r).to_f32(), (y + b1.sin() * 0.68 * r).to_f32()), ui.canvas.StrokeStyle { width: (r * 0.014).to_f32(), ink: ink(dark, 0.5), caps: 1 }) }
+}
+
+pub fn Flower.paint(f: Flower, mut c: ui.canvas.Ctx, px: f64, py: f64) {
+    for i in 0..PETALS { let p = f.all[i]; if !p.on && p.gone < 5.0 && p.y < 460.0 { petal(mut c, p.x, p.y, p.turn, (p.gone * 4.0).sin() * 0.35, p.size * (0.98 - p.gone * 0.05), f.shown) } }
+    if f.r < 1.0 { return }
+    let (dx, dy) = (px - f.x, py - f.y)
+    let far = (dx * dx + dy * dy).sqrt()
+    let near = if px < 0.0 { 0.0 } else { std.f64.max(1.0 - far / 210.0, 0.0) * f.life }
+    let dir = std.f64.atan2(dy, dx)
+    // On a button it is as small as a letter, and has to stand out from it.
+    let skin = mix(f.shown, 0xffffff, std.f64.max(std.f64.min((26.0 - f.r) / 12.0, 1.0), 0.0) * 0.8)
+    // Every other petal lies behind, so that all of them look alike all the way round.
+    for half in 0..2u64 { for i in 0..PETALS { if i % 2 == half && f.all[i].on && f.all[i].grown > 0.02 {
+        let a = f.angle(i)
+        let k = i.to_f64()
+        // It leans to the pointer, and breathes.
+        let lean = (dir - a).sin() * near * 0.34
+        let sway = (f.t * 1.1 + k * 1.7).sin() * 0.05
+        let wave = 1.0 + f.whirl * 0.11 * (f.t * 7.0 - k * TAU / PETALS.to_f64() * 2.0).sin() + (f.t * 0.9 + k).sin() * 0.012 + near * (dir - a).cos() * 0.06
+        petal(mut c, f.x, f.y, a, lean + sway, f.r * wave * f.all[i].grown * (if half == 0 { 1.0 } else { 0.94 }), skin)
+    } } }
+    disc(mut c, f.x, f.y, f.r * 0.43, 0xb9772a)
+    disc(mut c, f.x, f.y, f.r * 0.43 - std.f64.min(f.r * 0.05, 2.4), 0xf2b944)
+    disc(mut c, f.x - f.r * 0.025, f.y - f.r * 0.03, f.r * 0.26, 0xf8cf6c)
+    if f.r > 30.0 { for i in 0..13u64 { let a = i.to_f64() * 2.399963; let d = f.r * 0.047 * (i.to_f64() + 0.4).sqrt(); disc(mut c, f.x + (a + f.turn).cos() * d, f.y + (a + f.turn).sin() * d, f.r * 0.032, 0xc98524) } }
+}
+priv fn disc(mut c: ui.canvas.Ctx, x: f64, y: f64, w: f64, col: u32) { if w > 0.2 { c.line(ui.canvas.Pt.new(x.to_f32(), y.to_f32()), ui.canvas.Pt.new((x + 0.01).to_f32(), y.to_f32()), ui.canvas.StrokeStyle { width: w.to_f32(), ink: ink(col, 1.0), caps: 1 }) } }

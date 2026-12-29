@@ -1,0 +1,305 @@
+/// Opens the window, listens, and keeps it true.
+namespace pluckapp
+
+pub const VERSION: str = "0.1.0"
+
+priv const USAGE: str = "Pluck, for taking a video, its sound, its words or its cover from a link
+
+  pluck [LINK]
+  --pull LINK       fetch it without a window, and say where it is
+      --kind video|sound|words|cover   --size 720   --form mp3|m4a|txt|srt
+      --from SECONDS --to SECONDS      --into FOLDER
+  --version
+"
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    provide { std.tasks.PoolTasks, ui.WindowHost, ui.desktop.DesktopSys, ui.desktop.Host.Live, std.sys.ProcSys, std.sys.FsSys, macbits.Mac } { start() }
+}
+
+fn fonts() -> str needs { std.sys.Host } {
+    let me: str = std.sys.Process.self_path() ?? ""
+    let up = std.path.parent(me) ?? "."
+    for d in ["$up/../Resources/fonts", "$up/../assets/fonts", "$up/../../assets/fonts", "assets/fonts"] { if std.sys.Fs.exists("$d/Geist-Regular.ttf") ?? false { return d.clone() } }
+    ""
+}
+fn dress(mut sh: ui.Window) needs { std.sys.Host, ui.WindowHost } {
+    let d = fonts()
+    if d.is_empty() { return }
+    let _ = sh.font(SANS, "$d/Geist-Regular.ttf", 0)
+    let _ = sh.font(MONO, "$d/GeistMono.ttf", 0)
+}
+
+fn new_garden() -> Garden needs { std.sys.Host } {
+    let home = std.sys.Env.var_non_empty("HOME") ?? ""
+    let g = Garden { path: std.sys.Env.var_non_empty("PLUCK_PATH") ?? pluck.path_line(home), into: std.sys.Env.var_non_empty("PLUCK_INTO") ?? "$home/Downloads" }
+    g.wall = std.sys.Clock.wall().ns.to_u64()
+    g.now = std.perf.now_ns()
+    let tmp = std.sys.Env.var_non_empty("TMPDIR") ?? "/tmp"
+    g.dir = "${if tmp.ends_with("/") { tmp[..tmp.len() - 1].clone() } else { tmp }}/pluck-${g.wall}"
+    g.store = "${std.sys.Env.var_non_empty("XDG_STATE_HOME") ?? "$home/.local/state"}/pluck"
+    g.tools = pluck.tools()
+    g
+}
+
+fn start() -> u8 needs { std.sys.Host, std.sys.FsSys, std.tasks.Tasks, macbits.Mac, ui.WindowHost, ui.desktop.Host } {
+    let all = std.os.args()
+    let (shot, show, link, pull, kind, form, into) = ("", "", "", "", "", "", "")
+    let from: f64 = 0.0
+    let to: f64 = 0.0
+    let size: u64 = 0
+    let night = false
+    let hidden = false
+    let i: u64 = 0
+    while i < all.len() {
+        let t = all[i].clone()
+        let v = if i + 1 < all.len() { all[i + 1].clone() } else { "" }
+        i += 1
+        match t {
+            "-h" | "--help" => { let _ = try std.sys.Stdio.write_out(USAGE); return 0 }
+            "-V" | "--version" => { let _ = try std.sys.Stdio.write_out("Pluck $VERSION\n"); return 0 }
+            "--pull" => { pull = v; i += 1 }
+            "--kind" => { kind = v; i += 1 }
+            "--form" => { form = v; i += 1 }
+            "--into" => { into = v; i += 1 }
+            "--size" => { size = std.num.parse_u64(v) ?? 0; i += 1 }
+            "--from" => { from = std.num.parse_f64(v) ?? 0.0; i += 1 }
+            "--to" => { to = std.num.parse_f64(v) ?? 0.0; i += 1 }
+            // For pictures of the window, without one: what it shows, and into which file.
+            "--shot" => { shot = v; i += 1 }
+            "--show" => { show = v; i += 1 }
+            "--night" => night = true
+            "--hidden" => hidden = true
+            _ => if !t.starts_with("-") { link = t }
+        }
+    }
+    let g = new_garden()
+    if !into.is_empty() { g.into = into }
+    if !pull.is_empty() {
+        g.link = pull
+        g.wish = pluck.Wish { kind: match kind { "sound" => .Sound, "words" => .Words, "cover" => .Cover, _ => .Video }, size, form, from, to }
+        return pulled_by_hand(mut g)
+    }
+    let quiet = !shot.is_empty()
+    let mode: ui.SurfaceMode = if quiet { .Headless { scale: ui.BackingScale.Retina2x } } else { .Standard { min_w_pt: W.to_f32(), min_h_pt: H.to_f32(), unified_toolbar: true, start_hidden: hidden } }
+    let dark = if quiet { night } else { macbits.dark() }
+    let sh = ui.Window.open(W.to_f32(), H.to_f32(), "Pluck", if dark { .Dark } else { .Light }, mode)
+    if !sh.is_open() { std.sys.Stdio.eprintln("Pluck couldn’t open a window"); return 2 }
+    dress(mut sh)
+    let a = App { g: move g, dark, still: quiet }
+    let sc = ui.Scene.open<Msg>(256, W.to_f32(), H.to_f32())
+    if quiet {
+        pose(mut a, mut sh, show)
+        let _ = a.g.flower.step(0.1, true)
+        for n in 1..5u64 {
+            sc.input(mut a, ui.Input.Tick { now_ns: n * 900_000_000 })
+            sc.invalidate()
+            let k = sc.step_host(a, mut sh)
+            let _ = sh.present_offscreen(mut sc, k, false)
+        }
+        let ok = sh.screenshot(shot)
+        a.g.end()
+        sh.close()
+        return if ok { 0 } else { 1 }
+    }
+    a.g.recall()
+    a.g.link = pluck.link_in(link)
+    a.g.look()
+    live(mut a, mut sh, mut sc)
+    a.g.end()
+    sh.close()
+    0
+}
+
+/// `--pull`: the same steps as the window takes, one after another.
+fn pulled_by_hand(mut g: Garden) -> u8 needs { std.sys.Host } {
+    let wish = g.wish.clone()
+    g.store = ""
+    let _ = (try std.sys.Fs.make_dir_all(g.into)).ok()
+    g.read()
+    if g.stage is .Read { wait_for(mut g, .Read) }
+    if g.stage is .Found {
+        let has = g.kinds.contains(wish.kind)
+        if !has { std.sys.Stdio.eprintln("There is none of that at this link"); g.end(); return 1 }
+        g.wish = pluck.Wish { size: if wish.size > 0 && g.found.sizes.len() > 0 && wish.size >= g.found.sizes[0] { 0 } else { wish.size }, ..wish }
+        g.pull()
+        if g.stage is .Pull { wait_for(mut g, .Pull) }
+    }
+    let ok = g.stage is .Done
+    if ok { let _ = try std.sys.Stdio.write_out("${g.file}\n") } else { std.sys.Stdio.eprintln(if g.said.is_empty() { g.hint } else { g.said }) }
+    g.end()
+    if ok { 0 } else { 1 }
+}
+fn wait_for(mut g: Garden, s: Stage) needs { std.sys.Host } { while g.stage == s { std.sys.Clock.sleep(std.time.millis(100)); g.now = std.perf.now_ns(); g.tend() } }
+
+fn live(mut a: App, mut sh: ui.Window, mut sc: ui.Scene<Msg>) needs { std.sys.Host, std.tasks.Tasks, macbits.Mac, ui.WindowHost, ui.desktop.Host } {
+    let text = ui.OutlineText { advance: 8.5 }
+    let none = ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 }
+    let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(64, none)
+    let last = std.perf.now_ns()
+    let tended: u64 = 0
+    let dressed: u64 = 0
+    let stirred = last
+    let drawn: u64 = 0
+    let moves = true
+    let idle = false
+    let set = false
+    let focused = false
+    let hand = false
+    loop {
+        let wait: u64 = if moves || a.g.rev != drawn || sc.wants_frame() && !idle { 0 } else if sc.wants_frame() { 12 } else { 120 }
+        for i in 0..64u64 { ev[i] = none }
+        let open = {
+            let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0u64, 64u64)
+            sh.poll_inputs(wait, mut into, mut sc, mut a, text)
+        }
+        if !open { break }
+        let now = std.perf.now_ns()
+        let dt = std.f64.min((now - std.num.min(last, now)).to_f64() / 1.0e9, 0.034)
+        last = now
+        a.g.now = now
+        a.g.wall = std.sys.Clock.wall().ns.to_u64()
+        if !set { set = macbits.settle() }
+        if a.inbox.len() > 0 { stirred = now; for m in std.mem.take(mut a.inbox) { if !a.take(m) { return } } }
+        if now > tended + 90_000_000 { tended = now; a.g.tend() }
+        if now > dressed + 1_500_000_000 { dressed = now; let d = macbits.dark(); if d != a.dark { a.dark = d; let _ = sh.set_theme(if d { .Dark } else { .Light }); a.g.rev += 1 } }
+        a.answer(mut sh)
+        // It moves while somebody is there, and comes to rest by itself.
+        let want = if a.g.flower.busy || a.g.stage is .Pull || now < stirred + 7_000_000_000 { 1.0 } else { 0.0 }
+        a.g.flower.life += (want - a.g.flower.life) * std.f64.min(dt * 2.5, 1.0)
+        if a.g.flower.life < 0.01 && want == 0.0 { a.g.flower.life = 0.0 }
+        moves = a.g.flower.step(dt, false)
+        if a.g.has_thumb && a.cover < 1.0 { a.cover = std.f64.min(a.cover + dt * 3.2, 1.0); moves = true }
+        if moves || a.g.rev != drawn { drawn = a.g.rev; sc.invalidate() }
+        let kind = sc.step_host(a, mut sh)
+        idle = kind is .Idle
+        if !idle { let _ = sh.present(mut sc, kind, sc.wants_frame() || moves) }
+        let on = !(a.under() is .None)
+        if on != hand { hand = on; let _ = sh.set_cursor(if on { ui.PointerCursor.Pointer } else { ui.PointerCursor.Default }) }
+        if !focused { ui.dispatch(mut sc, mut a, Msg.Start); focused = true }
+    }
+}
+
+/// False when it is over.
+fn App.take(mut a: App, m: Msg) -> bool needs { std.sys.Fs, std.sys.Process } {
+    a.g.rev += 1
+    match m {
+        .Start => ()
+        .Move { x, y } => { a.x = x; a.y = y; if a.held is .From { a.g.set_end(false, rail_at(x)) } else if a.held is .To { a.g.set_end(true, rail_at(x)) } }
+        .Down { x, y } => {
+            a.x = x
+            a.y = y
+            a.held = a.under()
+            if a.held is .Flower { if a.g.flower.nearest(x, y) is .Some(i) { a.g.flower.drop(i); a.g.loves += 1; let left = false; for p in a.g.flower.all { if p.on { left = true } }; if !left { a.g.flower.grow() } } }
+        }
+        .Up { x, y } => { a.x = x; a.y = y; let h = a.held; a.held = .None; if h == a.under() { a.g.press(h) } }
+        .Away => { a.x = -999.0; a.y = -999.0 }
+        .Text(t) => a.g.type_in(t)
+        .Cmd(c) => match c {
+            'v' => a.g.wants.push(.Paste)
+            'a' => if a.g.stage is .Blank && !a.g.link.is_empty() { a.g.all_chosen = true }
+            'c' => if !a.g.link.is_empty() { a.g.wants.push(.Copy(a.g.link.clone())); a.g.hinted("Copied the link") }
+            'n' => if a.g.stage is .Done || a.g.stage is .Bad || a.g.stage is .Found { a.g.fresh() }
+            'w' | 'q' => return false
+            _ => ()
+        }
+        .Key(k) => match k {
+            .Enter => a.g.press(.Main)
+            .Escape => a.g.back()
+            .Backspace => a.g.rub_out()
+            .Left | .Right | .Tab => if a.g.stage is .Found {
+                let n = a.g.kinds.len()
+                for i in 0..n { if a.g.kinds[i] == a.g.wish.kind { a.g.press(.Kind(if k is .Left { (i + n - 1) % n } else { (i + 1) % n })); break } }
+            }
+            .Up | .Down => if a.g.stage is .Found { let (all, on) = a.g.choices(); if all.len() > 0 { a.g.press(.Choice(if k is .Up { if on == 0 { 0 } else { on - 1 } } else { std.num.min(on + 1, all.len() - 1) })) } }
+            _ => ()
+        }
+    }
+    true
+}
+
+/// Does what only the window can.
+fn App.answer(mut a: App, mut sh: ui.Window) needs { std.sys.Fs, std.sys.Process, ui.WindowHost, ui.desktop.Host } {
+    if a.g.wants.len() == 0 { return }
+    for w in std.mem.take(mut a.g.wants) {
+        match w {
+            .Paste => { let t = sh.clipboard_read() ?? ""; a.g.pasted(t) }
+            .Copy(t) => { let _ = sh.clipboard_write(t) }
+            .Open(u) => { let _ = (try ui.desktop.open_url(u)).ok() }
+            .Show(p) => { let _ = (try ui.desktop.reveal_file(p)).ok() }
+            .Picture(p) => a.hang(mut sh, p)
+        }
+    }
+}
+
+/// Puts the cover up, and gives the flower its colour.
+fn App.hang(mut a: App, mut sh: ui.Window, path: str) needs { std.sys.Fs, ui.WindowHost } {
+    let b: Vec<u8> = std.sys.Fs.read(path) ?? []
+    let p = (try image.decode(b, image.Caps {})).ok()
+    if move p is .Some(q) {
+        a.pic = if a.pic == ui.ImageId.none() { sh.upload_image(q.pixels, q.w.to_u64(), q.h.to_u64()) } else { sh.replace_image(a.pic, q.pixels, q.w.to_u64(), q.h.to_u64()) }
+        a.g.has_thumb = true
+        a.cover = if a.still { 1.0 } else { 0.0 }
+        a.g.flower.tint = tint_of(q)
+        a.g.rev += 1
+    }
+}
+
+/// The colour there is most of, as a petal would have it. Pictures without one leave it pink.
+pub fn tint_of(q: image.Image) -> u32 {
+    let hues: Vec<f64> = []
+    for _ in 0..24u64 { hues.push(0.0) }
+    let n = q.w.to_u64() * q.h.to_u64()
+    let i: u64 = 0
+    let all = 0.0
+    while i < n {
+        let (r, g, b) = (q.pixels[i * 4].to_f64(), q.pixels[i * 4 + 1].to_f64(), q.pixels[i * 4 + 2].to_f64())
+        let hi = std.f64.max(r, std.f64.max(g, b))
+        let lo = std.f64.min(r, std.f64.min(g, b))
+        let d = hi - lo
+        if d > 36.0 && hi > 60.0 {
+            let h = if hi == r { (g - b) / d } else if hi == g { (b - r) / d + 2.0 } else { (r - g) / d + 4.0 }
+            if h < 0.0 { h += 6.0 }
+            hues[(h * 4.0).to_u64() % 24] += d / hi
+            all += d / hi
+        }
+        i += 37
+    }
+    if all < n.to_f64() / 37.0 * 0.04 { return 0xf2a2b4 }
+    let best: u64 = 0
+    for k in 0..24u64 { if hues[k] > hues[best] { best = k } }
+    let h = (best.to_f64() + 0.5) / 4.0
+    let mx: f64 = 243.0
+    let mn: f64 = 160.0
+    let f = h - h.floor()
+    let (up, dn) = (mn + (mx - mn) * f, mx - (mx - mn) * f)
+    let (r, g, b) = match h.to_u64() { 0 => (mx, up, mn), 1 => (dn, mx, mn), 2 => (mn, mx, up), 3 => (mn, dn, mx), 4 => (up, mn, mx), _ => (mx, mn, dn) }
+    (r.to_u32() << 16) | (g.to_u32() << 8) | b.to_u32()
+}
+
+/// Puts the window into a state, for a picture of it.
+fn pose(mut a: App, mut sh: ui.Window, show: str) needs { std.sys.Host, ui.WindowHost } {
+    let f = pluck.Found { url: "https://www.youtube.com/watch?v=aqz-KE-bpKQ", title: "Big Buck Bunny 60fps 4K, the official Blender Foundation film", by: "Blender", secs: 634.0, sizes: [2160, 1440, 1080, 720, 480], sound: true, words: "en", thumb: "x" }
+    let all = "brew|yes|\nyt-dlp|brew|2026.10.14\nffmpeg|brew|9.0.2\ndeno|brew|2.6.1"
+    let cover: str = std.sys.Env.var_non_empty("PLUCK_COVER") ?? ""
+    match show {
+        "missing" => { let _ = pluck.looked(mut a.g.tools, "brew|yes|\nffmpeg|brew|9.0.2"); a.g.go(.Ask) }
+        "nobrew" => { a.g.brew = pluck.looked(mut a.g.tools, ""); a.g.go(.Ask) }
+        "old" => { let _ = pluck.looked(mut a.g.tools, all); pluck.asked(mut a.g.tools, "yt-dlp (2026.10.14) < 2026.12.12\ndeno (2.6.1) < 2.6.4"); a.g.go(.Ask) }
+        "good" => { let _ = pluck.looked(mut a.g.tools, all); a.g.go(.Ask) }
+        "fix" => { let _ = pluck.looked(mut a.g.tools, all); pluck.asked(mut a.g.tools, "yt-dlp (2026.10.14) < 2026.12.12"); a.g.go(.Fix); a.g.said = "Pouring yt-dlp--2026.12.12.arm64_tahoe.bottle.tar.gz" }
+        "typed" => { a.g.go(.Blank); a.g.link = "https://www.youtube.com/watch?v=aqz-KE-bpKQ" }
+        "read" => { a.g.link = f.url.clone(); a.g.go(.Read) }
+        "found" | "cut" | "words" | "pull" | "done" => {
+            a.g.found = f
+            a.g.kinds = [.Video, .Sound, .Words, .Cover]
+            if show == "words" { a.g.wish.kind = .Words }
+            if show == "cut" { a.g.wish.from = 95.0; a.g.wish.to = 260.0; a.g.wish.size = 1080 }
+            if !cover.is_empty() { a.hang(mut sh, cover) }
+            a.g.go(.Found)
+            if show == "pull" { a.g.go(.Pull); a.g.far = 0.43; a.g.flower.keep(6) }
+            if show == "done" { a.g.file = "/x/Big Buck Bunny 60fps 4K, the official Blender Foundation film.mp4"; a.g.go(.Done) }
+        }
+        "bad" => { a.g.said = "The site thinks this is a robot. Try again later."; a.g.helps = true; a.g.go(.Bad) }
+        _ => a.g.go(.Blank)
+    }
+}

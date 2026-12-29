@@ -1,0 +1,51 @@
+/// Programs that take a while. Each runs by itself and writes what it says into a folder, where Pluck looks now and
+/// then; so nothing waits for it, and all of it can be ended at once.
+namespace pluck
+
+pub struct Job { pub dir: str }
+
+@derive(Copy, Eq)
+pub enum State { Busy, Ended(u64) }
+
+/// $1 the folder, $2 the script, and the rest is the script's own. `set -m` gives it a group of its own.
+const BEGIN: str = """
+d=$$1; s=$$2; shift 2
+mkdir -p "$$d" || exit 1
+set -m
+( /bin/sh -c "$$s" pluck "$$@" >"$$d/out" 2>"$$d/err"; echo $$? >"$$d/part"; mv "$$d/part" "$$d/code" ) </dev/null >/dev/null 2>&1 &
+echo $$! >"$$d/pid"
+"""
+
+pub fn begin(dir: str, path: str, script: str, args: Vec<str>) -> Job needs { std.sys.Process } {
+    let _ = run_quietly(["/usr/bin/env", "PATH=$path", "HOMEBREW_NO_ENV_HINTS=1", "HOMEBREW_NO_INSTALL_CLEANUP=1", "NONINTERACTIVE=1", "/bin/sh", "-c", BEGIN, "pluck", dir.clone(), script.clone()], args)
+    Job { dir: dir.clone() }
+}
+
+/// Runs something short. True when it went well.
+pub fn run_quietly(line: Vec<str>, more: Vec<str>) -> bool needs { std.sys.Process } {
+    let c = std.sys.command(line[0])
+    for i in 1..line.len() { std.sys.arg(mut c, line[i]) }
+    for a in more { std.sys.arg(mut c, a) }
+    c.timeout_ns = 600_000_000_000
+    try { let _ = std.sys.Process.run(c)?; true } catch { _ => false }
+}
+
+fn text_at(path: str) -> str needs { std.sys.Fs } { let b: Vec<u8> = std.sys.Fs.read(path) ?? []; std.text.from_utf8_lossy(b) }
+
+pub fn Job.said(j: Job) -> str needs { std.sys.Fs } { text_at("${j.dir}/out") }
+pub fn Job.wrong(j: Job) -> str needs { std.sys.Fs } { text_at("${j.dir}/err") }
+pub fn Job.state(j: Job) -> State needs { std.sys.Fs } {
+    let t = text_at("${j.dir}/code")
+    if t.trim().is_empty() { return .Busy }
+    .Ended(std.num.parse_u64(t.trim()) ?? 1)
+}
+
+/// Ends it with everything it has started, and takes its folder away.
+pub fn Job.stop(j: Job) needs { std.sys.Fs, std.sys.Process } {
+    if j.state() is .Busy {
+        let pid = std.num.parse_u64(text_at("${j.dir}/pid").trim()) ?? 0
+        if pid > 1 { let _ = run_quietly(["/bin/kill", "-TERM", "--", "-$pid"], []) }
+    }
+    j.sweep()
+}
+pub fn Job.sweep(j: Job) needs { std.sys.Fs } { let _ = (try std.sys.Fs.remove_tree(j.dir)).ok() }

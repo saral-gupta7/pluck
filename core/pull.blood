@@ -1,0 +1,133 @@
+/// Fetching: what yt-dlp is asked to do, how far it is, and where it put things.
+namespace pluck
+
+@derive(Copy, Eq)
+pub enum Kind { Video, Sound, Words, Cover }
+
+pub struct Wish {
+    pub kind: Kind = .Video
+    /// Lines, or 0 for the most there are.
+    pub size: u64 = 0
+    /// mp3 or m4a, txt or srt.
+    pub form: str = ""
+    /// Only this part, in seconds. All of it when `to` is 0.
+    pub from: f64 = 0.0
+    pub to: f64 = 0.0
+}
+pub fn Wish.cuts(w: Wish) -> bool { w.to > 0.0 && (w.kind is .Video || w.kind is .Sound) }
+
+/// A title as a file's name.
+pub fn file_name(title: str) -> str {
+    let out = ""
+    let last = false
+    for ch in title.replace("\u{2044}", "-").replace("/", "-").replace(":", " -").replace("\n", " ").replace("\t", " ").replace("\\", "-").replace("\0", "").split(" ") {
+        if ch.is_empty() { continue }
+        out = if out.is_empty() { ch.clone() } else { "$out $ch" }
+        last = true
+    }
+    while out.starts_with(".") || out.starts_with("-") { out = out[1..].trim().clone() }
+    if out.len() > 110 { out = out[..out.floor_char_boundary(110)].trim().clone() }
+    if out.is_empty() { "Untitled" } else { out }
+}
+
+/// The name a wish gets, without its ending.
+pub fn name_for(f: Found, w: Wish) -> str {
+    let base = file_name(f.title)
+    if w.kind is .Video && w.size > 0 { base = "$base (${size_name(w.size)})" }
+    if w.cuts() { base = "$base ${clock(w.from).replace(":", ".")}-${clock(w.to).replace(":", ".")}" }
+    base
+}
+
+/// Puts a finished file where it belongs, and says where that is. It gets a number when there is one of its name.
+pub fn bring_home(from: str, dir: str) -> str needs { std.sys.Fs, std.sys.Process } {
+    let file = std.path.file_name(from) ?? ""
+    if file.is_empty() { return "" }
+    let parts = file.split(".")
+    let end = parts[parts.len() - 1].clone()
+    let base = file[..file.len() - end.len() - 1].clone()
+    let n: u64 = 1
+    let to = "$dir/$file"
+    while std.sys.Fs.exists(to) ?? true { n += 1; if n > 999 { return "" }; to = "$dir/$base $n.$end" }
+    // `mv` also goes from one disk to another, and `-n` never over what is there.
+    if run_quietly(["/bin/mv", "-n", "--", from.clone(), to.clone()], []) && (std.sys.Fs.exists(to) ?? false) && !(std.sys.Fs.exists(from) ?? true) { to } else { "" }
+}
+
+const MARK: str = "PLUCK"
+
+/// What yt-dlp is started with, to put `f` into `dir` as `name`.
+pub fn pull_line(f: Found, w: Wish, dir: str, name: str) -> Vec<str> {
+    let out: Vec<str> = ["--newline", "--quiet", "--progress", "--no-warnings", "--no-playlist", "-I", "1", "--no-part", "--no-mtime", "--socket-timeout", "20", "--retries", "5"
+        "--progress-template", "download:$MARK %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s %(info.vcodec)s %(info.acodec)s"
+        "--print", "after_move:$MARK> %(filepath)s"
+        "-P", dir.clone(), "-o", "${name.replace("%", "%%")}.%(ext)s"]
+    match w.kind {
+        .Video => {
+            out.append_move(move ["-f", "bv*+ba/b"])
+            // What every Mac plays comes first, unless more lines were asked for than that has.
+            let lines = if w.size > 0 { "res:${w.size}," } else { "" }
+            out.append_move(move ["-S", if w.size > 0 && w.size <= 1080 { "${lines}vcodec:h264,acodec:aac" } else { "${lines}res,vcodec:h264,acodec:aac" }, "--merge-output-format", "mp4", "--remux-video", "mp4"])
+        }
+        .Sound => {
+            let form = if w.form.is_empty() { "mp3" } else { w.form.clone() }
+            out.append_move(move ["-f", if form == "m4a" { "ba[ext=m4a]/ba/b" } else { "ba/b" }, "-x", "--audio-format", form, "--audio-quality", "0"])
+        }
+        .Words => out.append_move(move ["--skip-download", "--write-subs", "--write-auto-subs", "--sub-langs", f.words.clone(), "--sub-format", "vtt/best", "--convert-subs", if w.form == "srt" { "srt" } else { "vtt" }])
+        .Cover => out.append_move(move ["--skip-download", "--write-thumbnail", "--convert-thumbnails", "jpg"])
+    }
+    if w.cuts() { out.append_move(move ["--download-sections", "*${point(w.from)}-${point(w.to)}", "--force-keyframes-at-cuts"]) }
+    out.append_move(move ["--", f.url.clone()])
+    out
+}
+fn point(s: f64) -> str { let t = (std.f64.max(s, 0.0) * 100.0 + 0.5).to_u64(); "${t / 100}.${t / 10 % 10}${t % 10}" }
+
+/// From 0 to 1, or less than 0 while nobody can say. The picture is most of it, the sound that comes after it the rest.
+pub fn how_far(said: str) -> f64 {
+    let far = 0.0 - 1.0
+    for l in said.split("\n") {
+        if !l.starts_with("$MARK ") { continue }
+        let p = l.split(" ")
+        if p.len() < 6 { continue }
+        let got = std.num.parse_f64(p[1]) ?? 0.0
+        let whole = std.num.parse_f64(p[2]) ?? 0.0
+        if whole <= 0.0 { whole = std.num.parse_f64(p[3]) ?? 0.0 }
+        if whole <= 0.0 { continue }
+        let t = std.f64.min(got / whole, 1.0)
+        far = if p[5].trim() == "none" { t * 0.9 } else if p[4] == "none" && far > 0.0 { 0.9 + t * 0.1 } else { t }
+    }
+    far
+}
+
+/// Where it ended up, as yt-dlp says.
+pub fn landed(said: str) -> str { let out = ""; for l in said.split("\n") { if l.starts_with("$MARK> ") { out = l[MARK.len() + 2..].trim().clone() } }; out }
+
+/// Words and covers aren't said to be anywhere, so they are looked for.
+pub fn find_named(dir: str, name: str) -> str needs { std.sys.Fs } {
+    if (try std.sys.Fs.list(dir)).ok() is .Some(all) { for x in all { if x.name.starts_with("$name.") { return "$dir/${x.name}" } } }
+    ""
+}
+
+/// What went wrong, in a few words, and whether a newer yt-dlp may help.
+pub fn why(wrong: str) -> (str, bool) {
+    let low = wrong.lower()
+    if low.contains("private video") || low.contains("this video is private") { return ("This one is private.", false) }
+    if low.contains("unsupported url") { return ("yt-dlp doesn’t know this site.", true) }
+    if low.contains("not a valid url") || low.contains("is not a valid") { return ("That isn’t a link to anything.", false) }
+    if low.contains("members-only") || low.contains("join this channel") { return ("This one is for members only.", false) }
+    if low.contains("confirm your age") || low.contains("age-restricted") { return ("This one asks how old you are.", false) }
+    if (low.contains("logged-in") || low.contains("logged in") || low.contains("login required") || low.contains("requires authentication")) && !low.contains("not a bot") { return ("The site wants you signed in. Pluck can’t do that.", false) }
+    if low.contains("not a bot") { return ("The site thinks this is a robot. Try again later.", true) }
+    if low.contains("not available in your country") || low.contains("geo restrict") || low.contains("geo-restrict") { return ("This one can’t be seen from where you are.", false) }
+    if low.contains("video unavailable") || low.contains("no longer available") || low.contains("has been removed") || low.contains("http error 404") { return ("There is nothing there any more.", false) }
+    if low.contains("name or service not known") || low.contains("nodename nor servname") || low.contains("failed to resolve") || low.contains("network is unreachable") || low.contains("timed out") { return ("Can’t reach it. Are you online?", false) }
+    if low.contains("no space left") { return ("The disk is full.", false) }
+    if low.contains("operation not permitted") || low.contains("permission denied") { return ("Pluck may not write to Downloads.", false) }
+    if low.contains("requested format is not available") { return ("It doesn’t come in this size.", true) }
+    let last = ""
+    for l in wrong.split("\n") { if l.contains("ERROR") { last = l.replace("ERROR:", "").trim().clone() } }
+    if last.is_empty() { return ("It didn’t work.", true) }
+    // `[site] number: what went wrong. What to do about it on a command line.`
+    if last.starts_with("[") { let p = last.split(": "); if p.len() > 1 { last = last[p[0].len() + 2..].clone() } }
+    let first = last.split(". ")[0].split("; ")[0].clone()
+    let end = first.floor_char_boundary(std.num.min(first.len(), 110))
+    (if end < first.len() { "${first[..end].trim()}…" } else { first }, true)
+}

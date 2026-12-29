@@ -1,0 +1,227 @@
+/// From missing tools to a file in Downloads, with a Homebrew and a yt-dlp that only pretend. Nothing goes online.
+namespace pluckapp
+
+priv const BREW: str = """
+#!/bin/sh
+root=$$(cd "$$(dirname "$$0")/.." && pwd)
+case "$$1" in
+  install) shift; for t; do [ -f "$$root/made/$$t" ] || exit 1; d=$$root/Cellar/$$t/1.0/bin; mkdir -p "$$d"; cp "$$root/made/$$t" "$$d/$$t"; chmod +x "$$d/$$t"; ln -s "$$d/$$t" "$$root/bin/$$t"; echo "==> Pouring $$t"; done ;;
+  outdated) [ -f "$$root/upgraded" ] || cat "$$root/old" 2>/dev/null ;;
+  upgrade) echo yes >"$$root/upgraded" ;;
+esac
+exit 0
+"""
+priv const YTDLP: str = """
+#!/bin/sh
+case " $$* " in
+  *" -J "*|*" --dump-single-json "*) case "$$*" in *bad*) echo 'ERROR: [x] 1: Video unavailable' >&2; exit 1 ;; esac
+    echo '{"title":"A film","duration":60,"channel":"Me","webpage_url":"https://a.b/c","formats":[{"vcodec":"h","acodec":"a","height":720,"width":1280},{"vcodec":"h","acodec":"a","height":360,"width":640}],"subtitles":{"en":[]}}'; exit 0 ;;
+esac
+while [ $$# -gt 0 ]; do case "$$1" in -P) dir=$$2 ;; -o) name=$$2 ;; --skip-download) words=1 ;; esac; shift; done
+mkdir -p "$$dir"; f=$$dir/$${name%%.%*}
+[ -n "$$words" ] && { printf 'WEBVTT\n\n00:00.000 --> 00:01.000\nhello\n' >"$$f.en.vtt"; exit 0; }
+echo 'PLUCK 30 100 NA h a'
+echo half >"$$f.mp4"
+s=$$(dirname "$$0")/../slow; [ -f "$$s" ] && sleep "$$(cat "$$s")"
+echo 'PLUCK 100 100 NA h a'; echo "PLUCK> $$f.mp4"
+"""
+
+priv fn garden_in(dir: str, brew: bool) -> Garden needs { std.sys.Fs, std.sys.Process } {
+    let _ = pluck.run_quietly(["/bin/mkdir", "-p", "$dir/bin", "$dir/made", "$dir/home"], [])
+    let put: Vec<(str, str)> = [("made/yt-dlp", YTDLP), ("made/ffmpeg", "#!/bin/sh\n"), ("made/deno", "#!/bin/sh\n")]
+    if brew { put.push(("bin/brew", BREW)) }
+    for (name, text) in put { let _ = (try std.sys.Fs.write_atomic("$dir/$name", text)).ok() }
+    if brew { let _ = pluck.run_quietly(["/bin/chmod", "+x", "$dir/bin/brew"], []) }
+    Garden { path: "$dir/bin:/usr/bin:/bin", into: "$dir/home", dir: "$dir/jobs", store: "$dir/store", tools: pluck.tools(), wall: 9_000_000_000_000_000, now: 1 }
+}
+priv fn all_there(dir: str) needs { std.sys.Process } { let _ = pluck.run_quietly(["/bin/sh", "$dir/bin/brew", "install", "yt-dlp", "ffmpeg", "deno"], []) }
+priv fn rest() needs { std.sys.Process } { let _ = pluck.run_quietly(["/bin/sleep", "0.02"], []) }
+priv fn step(mut g: Garden) needs { std.sys.Fs, std.sys.Process } { g.now += 20_000_000; g.tend(); rest() }
+/// Lets it run until it is no longer at `s`.
+priv fn past(mut g: Garden, s: Stage) needs { std.sys.Fs, std.sys.Process } { for _ in 0..500u64 { if g.stage != s { return }; step(mut g) } }
+priv fn there(p: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(p) ?? false }
+
+test "missing tools are asked for, installed, and then a link is fetched" {
+    provide { std.sys.Host } { std.r#test.with_temp_dir("pluck") { dir =>
+        let g = garden_in(dir, true)
+        g.look()
+        past(mut g, .Look)
+        assert g.stage is .Ask
+        assert pluck.line_for(g.tools) == "brew install yt-dlp ffmpeg deno"
+        let (main, _, _) = g.buttons()
+        assert main == "Install"
+        g.press(.Main)
+        assert g.stage is .Fix
+        past(mut g, .Fix)
+        past(mut g, .Look)
+        assert g.stage is .Blank
+        g.pasted("https://a.b/c")
+        assert g.stage is .Read
+        past(mut g, .Read)
+        assert g.stage is .Found
+        assert g.kinds.len() == 3
+        g.press(.Choice(1))
+        assert g.wish.size == 360
+        g.press(.Main)
+        past(mut g, .Pull)
+        assert g.stage is .Done
+        let one = g.file.clone()
+        assert one.starts_with("$dir/home/A film")
+        assert there(one)
+        // The same once more gets a number.
+        g.go(.Found)
+        g.press(.Main)
+        past(mut g, .Pull)
+        assert g.file == one.replace(".mp4", " 2.mp4")
+        assert there(one)
+        for form in ["txt", "srt"] {
+            g.go(.Found)
+            g.press(.Kind(2))
+            g.wish.form = form.clone()
+            g.press(.Main)
+            past(mut g, .Pull)
+            assert g.stage is .Done
+            assert g.file == "$dir/home/A film.$form"
+        }
+        g.end()
+        assert !there("$dir/jobs")
+    }? }
+}
+
+test "old tools are asked about before anything else" {
+    provide { std.sys.Host } { std.r#test.with_temp_dir("pluck") { dir =>
+        let g = garden_in(dir, true)
+        all_there(dir)
+        let _ = (try std.sys.Fs.write_atomic("$dir/old", "yt-dlp (1.0) < 2.0\n")).ok()
+        g.look()
+        past(mut g, .Look)
+        assert g.stage is .Ask
+        assert pluck.line_for(g.tools) == "brew upgrade yt-dlp"
+        // “Not now” goes on, and asks again the next time.
+        g.press(.Third)
+        assert g.stage is .Blank
+        g.look()
+        past(mut g, .Look)
+        assert g.stage is .Ask
+        g.press(.Main)
+        past(mut g, .Fix)
+        past(mut g, .Look)
+        assert g.stage is .Blank
+        assert there("$dir/upgraded")
+        g.end()
+    }? }
+}
+
+test "without Homebrew it says where to get it" {
+    provide { std.sys.Host } { std.r#test.with_temp_dir("pluck") { dir =>
+        let g = garden_in(dir, false)
+        g.look()
+        past(mut g, .Look)
+        assert g.stage is .Ask
+        assert !g.brew
+        g.press(.Main)
+        assert g.wants.len() == 1
+        assert g.wants[0] is .Open(_)
+        g.end()
+    }? }
+}
+
+test "an install that fails is told, and asked about again" {
+    provide { std.sys.Host } { std.r#test.with_temp_dir("pluck") { dir =>
+        let g = garden_in(dir, true)
+        let _ = pluck.run_quietly(["/bin/mv", "$dir/made/deno", "$dir/made/elsewhere"], [])
+        g.look()
+        past(mut g, .Look)
+        g.press(.Main)
+        past(mut g, .Fix)
+        assert g.stage is .Ask
+        assert !g.hint.is_empty()
+        for _ in 0..100u64 { if pluck.missing(g.tools).len() == 1 { break }; step(mut g) }
+        assert pluck.line_for(g.tools) == "brew install deno"
+        g.end()
+    }? }
+}
+
+test "stopping ends the program and leaves nothing behind" {
+    provide { std.sys.Host } { std.r#test.with_temp_dir("pluck") { dir =>
+        let g = garden_in(dir, true)
+        all_there(dir)
+        let _ = (try std.sys.Fs.write_atomic("$dir/slow", "31.7")).ok()
+        g.link = "https://a.b/c"
+        g.read()
+        past(mut g, .Read)
+        g.press(.Main)
+        for _ in 0..200u64 { if g.far > 0.2 { break }; step(mut g) }
+        assert g.far > 0.29
+        assert pluck.run_quietly(["/usr/bin/pgrep", "-f", "sleep 31.7"], [])
+        g.press(.Main)
+        assert g.stage is .Found
+        let left: u64 = if (try std.sys.Fs.list("$dir/home")).ok() is .Some(all) { all.len() } else { 99 }
+        assert left == 0
+        assert !there("$dir/jobs/room")
+        for _ in 0..10u64 { rest() }
+        assert !pluck.run_quietly(["/usr/bin/pgrep", "-f", "sleep 31.7"], [])
+        // What fails says why.
+        g.fresh()
+        g.pasted("https://a.b/bad")
+        past(mut g, .Read)
+        assert g.stage is .Bad
+        assert g.said == "There is nothing there any more."
+        g.end()
+    }? }
+}
+
+test "the two ends of a part stay in order" {
+    let g = Garden { found: pluck.Found { secs: 60.0 } }
+    g.set_end(false, 0.5)
+    assert g.wish.from == 30.0
+    g.set_end(true, 0.1)
+    assert g.wish.to > g.wish.from
+    g.set_end(false, 0.0)
+    g.set_end(true, 1.0)
+    assert !g.wish.cuts()
+}
+
+test "every screen has room for what is on it" {
+    let all: Vec<Stage> = [.Look, .Ask, .Fix, .Blank, .Read, .Found, .Pull, .Done, .Bad]
+    for s in all {
+        let g = Garden { stage: s, tools: pluck.tools(), found: pluck.Found { secs: 60.0, sizes: [2160, 1440, 1080, 720, 480] }, kinds: [.Video, .Sound, .Words, .Cover] }
+        for z in zones(g) { assert z.x >= 0.0 && z.y >= 0.0 && z.x + z.w <= W && z.y + z.h <= H }
+    }
+}
+
+test "what the window hears does what it is for" {
+    provide { std.sys.Host } { std.r#test.with_temp_dir("pluck") { dir =>
+        let a = App { g: garden_in(dir, true) }
+        all_there(dir)
+        a.g.go(.Blank)
+        assert a.take(Msg.Cmd('v'))
+        assert a.g.wants.len() == 1
+        a.g.wants.clear()
+        for t in ["a.b/", "cc"] { assert a.take(Msg.Text(t.clone())) }
+        assert a.take(Msg.Key(ui.KeyIn.Backspace))
+        assert a.g.link == "a.b/c"
+        assert a.take(Msg.Key(ui.KeyIn.Enter))
+        past(mut a.g, .Read)
+        assert a.g.stage is .Found
+        // Kinds with the arrows, and with the pointer.
+        assert a.take(Msg.Key(ui.KeyIn.Right))
+        assert a.g.wish.kind is .Sound
+        for z in zones(a.g) { if z.hit is .Kind(i) { if i == 0 { assert a.take(Msg.Down { x: z.x + 4.0, y: z.y + 4.0 }); assert a.take(Msg.Up { x: z.x + 4.0, y: z.y + 4.0 }) } } }
+        assert a.g.wish.kind is .Video
+        // An end of the film is pulled to its middle.
+        assert a.take(Msg.Down { x: 22.0, y: 205.0 })
+        assert a.take(Msg.Move { x: 180.0, y: 205.0 })
+        assert a.take(Msg.Up { x: 180.0, y: 205.0 })
+        assert a.g.wish.from > 29.0
+        assert a.g.wish.from < 31.0
+        // Pressed but let go of elsewhere is not pressed.
+        assert a.take(Msg.Down { x: 180.0, y: 350.0 })
+        assert a.take(Msg.Up { x: 180.0, y: 100.0 })
+        assert a.g.stage is .Found
+        assert a.take(Msg.Key(ui.KeyIn.Escape))
+        assert a.g.stage is .Blank
+        assert !a.take(Msg.Cmd('q'))
+        a.g.end()
+    }? }
+}

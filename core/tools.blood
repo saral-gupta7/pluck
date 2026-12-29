@@ -1,0 +1,128 @@
+/// The programs Pluck works with: whether they are there, whether there are newer ones, and getting both.
+namespace pluck
+
+/// Where programs are on a Mac. An app that is opened from the Finder isn't told.
+pub fn path_line(home: str) -> str { "/opt/homebrew/bin:/usr/local/bin:$home/.local/bin:$home/.deno/bin:/usr/bin:/bin:/usr/sbin:/sbin" }
+
+pub struct Tool {
+    pub name: str
+    /// What it is there for.
+    pub does: str
+    /// Empty when it isn't there.
+    pub version: str = ""
+    /// Empty when it is the newest, or nobody has looked.
+    pub newer: str = ""
+    /// Homebrew put it there, and can bring it up to date.
+    pub brewed: bool = false
+}
+
+pub fn tools() -> Vec<Tool> {
+    [Tool { name: "yt-dlp", does: "reads and fetches" }, Tool { name: "ffmpeg", does: "joins, cuts and converts" }, Tool { name: "deno", does: "answers YouTube’s riddles" }]
+}
+
+/// Says for every tool `name|brew or own|version`, and first whether there is Homebrew.
+pub const LOOK: str = """
+command -v brew >/dev/null 2>&1 && echo 'brew|yes|'
+for t in yt-dlp ffmpeg deno; do
+  p=$$(command -v "$$t") || continue
+  r=$$(readlink -f "$$p" 2>/dev/null || echo "$$p")
+  case "$$r" in
+    */Cellar/*) v=$${r#*/Cellar/*/}; echo "$$t|brew|$${v%%/*}" ;;
+    *) case "$$t" in
+         yt-dlp) v=$$("$$p" --version 2>/dev/null | head -1) ;;
+         ffmpeg) v=$$("$$p" -version 2>/dev/null | head -1 | cut -d' ' -f3) ;;
+         deno) v=$$("$$p" --version 2>/dev/null | head -1 | cut -d' ' -f2) ;;
+       esac
+       [ -n "$$v" ] && echo "$$t|own|$$v" ;;
+  esac
+done
+exit 0
+"""
+
+/// Takes in what `LOOK` said. True when there is Homebrew.
+pub fn looked(mut all: Vec<Tool>, said: str) -> bool {
+    let brew = false
+    for t in mut all { t.version = ""; t.brewed = false; t.newer = "" }
+    for l in said.split("\n") {
+        let p = l.split("|")
+        if p.len() != 3 { continue }
+        if p[0] == "brew" { brew = true }
+        for t in mut all { if t.name == p[0] { t.version = p[2].trim().clone(); t.brewed = p[1] == "brew" } }
+    }
+    brew
+}
+
+/// Asks what there is that is newer, for the tools it is given. Homebrew's own answers are passed on, and a yt-dlp of
+/// one's own is compared with its newest release. Ends badly when neither could be asked.
+pub const ASK: str = """
+own=$$1; shift
+ok=1
+if [ $$# -gt 0 ]; then
+  brew update --quiet >/dev/null 2>&1 || ok=0
+  HOMEBREW_NO_AUTO_UPDATE=1 brew outdated --formula --verbose "$$@"
+fi
+if [ "$$own" = yes ]; then
+  u=$$(curl -q -s -m 15 -o /dev/null -w '%{redirect_url}' https://github.com/yt-dlp/yt-dlp/releases/latest)
+  case "$$u" in */tag/*) echo "own $${u##*/}" ;; *) ok=0 ;; esac
+fi
+[ $$ok = 1 ]
+"""
+
+/// What `ASK` is to be asked with.
+pub fn to_ask(all: Vec<Tool>) -> Vec<str> {
+    let out: Vec<str> = [if all[0].version.is_empty() || all[0].brewed { "no" } else { "yes" }]
+    for t in all { if t.brewed { out.push(t.name.clone()) } }
+    out
+}
+
+/// Takes in lines like `yt-dlp (2026.10.1) < 2026.12.12`.
+pub fn asked(mut all: Vec<Tool>, said: str) {
+    for t in mut all { t.newer = "" }
+    for l in said.split("\n") {
+        let w = l.trim().split(" ")
+        if w.len() == 2 && w[0] == "own" { if newer(w[1], all[0].version) { all[0].newer = w[1].clone() }; continue }
+        if w.len() < 4 { continue }
+        // Taps come with their name in front.
+        let name = w[0].split("/")
+        for t in mut all { if t.name == name[name.len() - 1] { t.newer = w[w.len() - 1].clone() } }
+    }
+}
+
+/// Number by number: 2026.10.1 is newer than 2026.9.30.
+pub fn newer(a: str, than: str) -> bool {
+    let x = a.split(".")
+    let y = than.split(".")
+    for i in 0..std.num.max(x.len(), y.len()) {
+        let p = if i < x.len() { std.num.parse_u64(x[i]) ?? 0 } else { 0 }
+        let q = if i < y.len() { std.num.parse_u64(y[i]) ?? 0 } else { 0 }
+        if p != q { return p > q }
+    }
+    false
+}
+
+pub fn joined(all: [str]) -> str { let out = ""; for a in all { out = if out.is_empty() { a.clone() } else { "$out $a" } }; out }
+
+pub fn missing(all: Vec<Tool>) -> Vec<str> { let out: Vec<str> = []; for t in all { if t.version.is_empty() { out.push(t.name.clone()) } }; out }
+pub fn stale(all: Vec<Tool>) -> bool { for t in all { if !t.newer.is_empty() { return true } }; false }
+
+/// The line that gets what is missing, or that brings up to date what is old. It is shown before it is run.
+pub fn line_for(all: Vec<Tool>) -> str {
+    let gone = missing(all)
+    if gone.len() > 0 { return "brew install ${joined(gone)}" }
+    let old: Vec<str> = []
+    let own = false
+    for t in all { if !t.newer.is_empty() { if t.brewed { old.push(t.name.clone()) } else { own = true } } }
+    if old.len() == 0 { return if own { "yt-dlp -U" } else { "" } }
+    "brew upgrade ${joined(old)}${if own { " && yt-dlp -U" } else { "" }}"
+}
+
+/// Homebrew talks a lot. The last thing it said that means something to somebody who waits.
+pub fn last_word(said: str) -> str {
+    let out = ""
+    for l in said.split("\n") {
+        let t = l.replace("==>", "").trim().clone()
+        if t.is_empty() || t.starts_with("#") || t.starts_with("🍺") { continue }
+        out = t
+    }
+    out
+}

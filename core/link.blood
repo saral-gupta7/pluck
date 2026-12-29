@@ -1,0 +1,123 @@
+/// Links, and what there is behind them.
+namespace pluck
+
+/// The link in what somebody pasted, or nothing. A bare `youtu.be/…` is one as well.
+pub fn link_in(t: str) -> str {
+    for w in t.replace("\n", " ").replace("\r", " ").replace("\t", " ").split(" ") {
+        let x = w.trim().clone()
+        let low = x.lower()
+        let bare = if low.starts_with("https://") { x[8..].clone() } else if low.starts_with("http://") { x[7..].clone() } else { x.clone() }
+        let host = bare.split("/")[0].split("?")[0].clone()
+        if host.len() < 3 || !host.contains(".") || host.starts_with(".") || host.ends_with(".") || host.contains("@") || host.contains("\"") { continue }
+        if bare.len() == x.len() {
+            // Without https:// it has to look like more than a name with a dot in it.
+            if !x.contains("/") || low.starts_with("/") || low.starts_with("file:") { continue }
+            return "https://$x"
+        }
+        return x
+    }
+    ""
+}
+
+/// How a link is shown: without what every link has.
+pub fn short_link(u: str) -> str {
+    let t = u.clone()
+    for p in ["https://", "http://", "www."] { if t.starts_with(p) { t = t[p.len()..].clone() } }
+    if t.ends_with("/") { t[..t.len() - 1].clone() } else { t }
+}
+
+pub struct Found {
+    pub url: str = ""
+    pub title: str = ""
+    pub by: str = ""
+    pub site: str = ""
+    pub secs: f64 = 0.0
+    pub thumb: str = ""
+    /// How many lines a picture has, the most first.
+    pub sizes: Vec<u64> = []
+    pub sound: bool = false
+    pub live: bool = false
+    /// The language its words are in, if it has any, and whether a machine wrote them down.
+    pub words: str = ""
+    pub heard: bool = false
+}
+
+/// Everything is asked for once. Of a list only the first is looked at.
+pub fn ask_line(url: str) -> Vec<str> { ["-J", "--no-playlist", "-I", "1", "--no-warnings", "--socket-timeout", "20", "--", url.clone()] }
+
+fn text_of(c: std.json.Cursor, key: str) -> str { let r = try c.str_or(key, ""); (move r).ok() ?? "" }
+fn number_of(c: std.json.Cursor, key: str) -> f64 { let r = try c.f64_or(key, 0.0); r.ok() ?? 0.0 }
+
+pub fn read_found(said: str) -> Option<Found> {
+    let r = try {
+        let raw = std.bytes.of_str(said)
+        let root = std.json.Cursor.new(raw.view_of())
+        let list: Option<std.json.Cursor> = if text_of(root, "_type") == "playlist" { root.opt_field("entries")? } else { .None }
+        let c = if list is .Some(l) { l.index(0)? } else { root }
+        let f = Found { url: text_of(c, "webpage_url"), title: text_of(c, "title").trim().clone(), site: text_of(c, "extractor_key"), secs: number_of(c, "duration"), thumb: text_of(c, "thumbnail") }
+        for k in ["channel", "uploader", "artist", "creator", "webpage_url_domain"] { if f.by.is_empty() { f.by = text_of(c, k) } }
+        f.live = text_of(c, "live_status") == "is_live"
+        let seen: Vec<u64> = []
+        if c.opt_field("formats")? is .Some(list) {
+            let all = list
+            loop {
+                let .Some(x) = all.next_elem()? else { break }
+                if text_of(x, "acodec") != "none" && text_of(x, "format_note") != "storyboard" { f.sound = true }
+                if text_of(x, "vcodec") == "none" { continue }
+                let (w, h) = (number_of(x, "width"), number_of(x, "height"))
+                // yt-dlp counts the shorter side, so that films taken upright are named like the others.
+                let n = (if w > 0.0 && w < h { w } else { h }).to_u64()
+                if n > 0 && !seen.contains(n) { seen.push(n) }
+            }
+        } else { f.sound = true }
+        seen.sort_by { a, b => b.cmp(a) }
+        f.sizes = move seen
+        f.pick_words(c)?
+        f
+    }
+    let g = (move r).ok()
+    if g is .Some(x) { if x.title.is_empty() && x.url.is_empty() { return .None } }
+    move g
+}
+
+/// Words somebody wrote come first, English before others; else what a machine heard, in the language that is spoken.
+fn Found.pick_words(mut f: Found, c: std.json.Cursor) fails { std.json.Bad } {
+    let own = text_of(c, "language")
+    let best: u64 = 0
+    if c.opt_field("subtitles")? is .Some(s) {
+        let all = s
+        loop {
+            let .Some(x) = all.next_field()? else { break }
+            let k = x.key_str()?
+            if k == "live_chat" || k == "rechat" || k == "danmaku" { continue }
+            let n: u64 = if !own.is_empty() && (k == own || k.starts_with("$own-")) { 4 } else if k == "en" { 3 } else if k.starts_with("en") { 2 } else { 1 }
+            if n > best { best = n; f.words = k }
+        }
+    }
+    if best > 0 { return }
+    if c.opt_field("automatic_captions")? is .Some(s) {
+        let all = s
+        loop {
+            let .Some(x) = all.next_field()? else { break }
+            let k = x.key_str()?
+            let n: u64 = if k.ends_with("-orig") { 3 } else if !own.is_empty() && k == own { 2 } else if k == "en" { 1 } else { 0 }
+            if n > best { best = n; f.words = k; f.heard = true }
+        }
+    }
+}
+
+/// The sizes worth a choice: the largest, and those of the usual ones that are smaller.
+pub fn Found.choices(f: Found) -> Vec<u64> {
+    if f.sizes.len() == 0 { return [] }
+    let out: Vec<u64> = [f.sizes[0]]
+    for n in [2160u64, 1440, 1080, 720, 480, 360] { if out.len() < 5 && n < f.sizes[0] && f.sizes.contains(n) { out.push(n) } }
+    out
+}
+pub fn size_name(n: u64) -> str { if n >= 4320 { "8K" } else if n >= 2160 { "4K" } else { "${n}p" } }
+
+fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+pub fn clock(secs: f64) -> str {
+    let t = std.f64.max(secs, 0.0).to_u64()
+    if t >= 3600 { "${t / 3600}:${two(t / 60 % 60)}:${two(t % 60)}" } else { "${t / 60}:${two(t % 60)}" }
+}

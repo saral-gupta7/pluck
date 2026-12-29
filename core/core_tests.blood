@@ -1,0 +1,79 @@
+namespace pluck
+
+test "links are found in what is pasted" {
+    assert link_in("look: https://youtu.be/abc?si=1 nice") == "https://youtu.be/abc?si=1"
+    assert link_in("youtu.be/abc") == "https://youtu.be/abc"
+    assert link_in("hello there") == ""
+    assert link_in("v1.2 is out") == ""
+    assert link_in("me@site.com/x") == ""
+    assert link_in("file:///etc/passwd") == ""
+    assert link_in("--exec=rm https://a.b/c") == "https://a.b/c"
+    assert short_link("https://www.youtube.com/") == "youtube.com"
+}
+
+test "tools: there, missing, old" {
+    let all = tools()
+    assert looked(mut all, "brew|yes|\nyt-dlp|brew|2026.10.1\nffmpeg|own|7.1\n")
+    assert missing(all).len() == 1
+    assert line_for(all) == "brew install deno"
+    let _ = looked(mut all, "brew|yes|\nyt-dlp|brew|2026.10.1\nffmpeg|own|7.1\ndeno|brew|2.1.0\n")
+    assert missing(all).len() == 0
+    assert joined(to_ask(all)) == "no yt-dlp deno"
+    assert !stale(all)
+    asked(mut all, "yt-dlp (2026.10.1) < 2026.12.12\nsome/tap/deno (2.1.0) < 2.2.0\n")
+    assert stale(all)
+    assert all[0].newer == "2026.12.12"
+    assert line_for(all) == "brew upgrade yt-dlp deno"
+    let _ = looked(mut all, "yt-dlp|own|2026.10.1\nffmpeg|own|7.1\ndeno|own|2.1.0\n")
+    asked(mut all, "own 2026.12.12")
+    assert line_for(all) == "yt-dlp -U"
+    asked(mut all, "own 2026.09.30")
+    assert !stale(all)
+    assert last_word("==> Downloading x\n######## 12%\n") == "Downloading x"
+}
+
+test "what yt-dlp says is understood" {
+    let f = read_found("""
+{"title":"A: b","channel":"C","duration":65.4,"webpage_url":"https://y/1","thumbnail":"https://t","formats":[{"vcodec":"none","acodec":"opus"},{"vcodec":"avc1","acodec":"none","width":1920,"height":1080},{"vcodec":"vp9","acodec":"none","width":1080,"height":1920},{"vcodec":"vp9","width":3840,"height":2160}],"subtitles":{"live_chat":[],"de":[],"en":[]},"automatic_captions":{"en-orig":[]}}
+""")
+    let .Some(x) = f else { assert false; return }
+    assert x.title == "A: b"
+    assert x.by == "C"
+    assert x.sizes.len() == 2
+    assert x.sizes[0] == 2160
+    assert x.sound
+    assert x.words == "en"
+    assert !x.heard
+    let g = read_found("""
+{"_type":"playlist","title":"L","entries":[{"title":"one","webpage_url":"https://y/2","automatic_captions":{"af":[],"en":[],"en-orig":[]}}]}
+""")
+    let .Some(y) = g else { assert false; return }
+    assert y.title == "one"
+    assert y.words == "en-orig"
+    assert y.heard
+    assert read_found("nonsense") is .None
+}
+
+test "how far it is" {
+    assert how_far("") < 0.0
+    assert how_far("PLUCK 50 100 NA avc1 none\n") == 0.45
+    assert how_far("PLUCK 100 100 NA avc1 none\nPLUCK 50 100 NA none opus\n") > 0.949
+    assert how_far("PLUCK 50 NA 200 none opus\n") == 0.25
+    assert landed("PLUCK 1 2 NA a b\nPLUCK> /a/b c.mp4\n") == "/a/b c.mp4"
+}
+
+test "names, times and words" {
+    assert file_name("a/b: c") == "a-b - c"
+    assert file_name("../../x") == "x" || !file_name("../../x").contains("/")
+    assert file_name("  ") == "Untitled"
+    assert clock(3725.0) == "1:02:05"
+    assert clock(65.4) == "1:05"
+    assert plain("WEBVTT\n\n00:00.000 --> 00:01.000\nhello <c>there</c>\n\n00:01.000 --> 00:02.000\nhello there\nyou &amp; me\n") == "hello there you & me\n"
+}
+
+test "what went wrong is said shortly" {
+    let (a, _) = why("ERROR: [vimeo] 76979871: The web client only works when logged-in. Use --cookies")
+    assert a.starts_with("The site wants you signed in")
+    let (b, _) = why("ERROR: [site] 12: Something odd happened. Please report this")
+    assert b == "Something odd happened"
+}

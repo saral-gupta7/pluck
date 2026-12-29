@@ -1,0 +1,8 @@
+/// The few things a window on a Mac does that the window kit has no word for.
+Package {
+    name: "macbits"
+    ffi: Ffi {
+        symbols: ["objc_msgSend", "objc_getClass", "sel_registerName", "objc_autoreleasePoolPush", "objc_autoreleasePoolPop"]
+        macos: Link { frameworks: ["Foundation", "AppKit"] }
+    }
+}

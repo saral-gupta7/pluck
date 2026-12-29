@@ -1,0 +1,37 @@
+namespace macbits
+
+/// The Mac's words, as plain numbers: 0 is nothing, and asking nothing is harmless.
+pub shareable extern service Mac {
+    fn name(t: std.ffi.CStr) -> u64 = "sel_registerName";
+    fn kind(t: std.ffi.CStr) -> u64 = "objc_getClass";
+    fn hold() -> u64 = "objc_autoreleasePoolPush";
+    fn free(p: u64) = "objc_autoreleasePoolPop";
+    fn ask(o: u64, m: u64) -> u64 = "objc_msgSend";
+    fn one(o: u64, m: u64, a: u64) -> u64 = "objc_msgSend";
+    fn text(o: u64, m: u64, t: std.ffi.CStr) -> u64 = "objc_msgSend";
+}
+
+/// Gives the window its slim bar and its one size. False while there is no window yet.
+pub fn settle() -> bool needs { Mac } {
+    let pool = Mac.hold()
+    let all = Mac.ask(Mac.ask(Mac.kind(c"NSApplication"), Mac.name(c"sharedApplication")), Mac.name(c"windows"))
+    let there = Mac.ask(all, Mac.name(c"count")) > 0
+    if there {
+        let w = Mac.one(all, Mac.name(c"objectAtIndex:"), 0)
+        let _ = Mac.one(w, Mac.name(c"setToolbarStyle:"), 4)
+        let how = Mac.ask(w, Mac.name(c"styleMask"))
+        // 8 is that it can be made larger.
+        if how & 8 != 0 { let _ = Mac.one(w, Mac.name(c"setStyleMask:"), how - 8) }
+    }
+    Mac.free(pool)
+    there
+}
+
+/// Whether the Mac is in its dark clothes.
+pub fn dark() -> bool needs { Mac } {
+    let pool = Mac.hold()
+    let key = Mac.text(Mac.kind(c"NSString"), Mac.name(c"stringWithUTF8String:"), c"AppleInterfaceStyle")
+    let yes = Mac.one(Mac.ask(Mac.kind(c"NSUserDefaults"), Mac.name(c"standardUserDefaults")), Mac.name(c"stringForKey:"), key) != 0
+    Mac.free(pool)
+    yes
+}

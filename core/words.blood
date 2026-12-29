@@ -1,0 +1,40 @@
+/// What is said in a film, as plain text.
+namespace pluck
+
+/// Leaves the times out of a file of subtitles, and what is said twice: lines a machine heard come rolling, each once
+/// more with the next.
+pub fn plain(vtt: str) -> str {
+    let lines: Vec<str> = []
+    let on = false
+    for l in vtt.replace("\r", "").split("\n") {
+        if l.contains("-->") { on = true; continue }
+        if l.trim().is_empty() { on = false; continue }
+        if !on { continue }
+        let t = bare(l)
+        if t.is_empty() || lines.len() > 0 && lines[lines.len() - 1] == t || lines.len() > 1 && lines[lines.len() - 2] == t { continue }
+        lines.push(t)
+    }
+    let out = ""
+    let w: u64 = 0
+    for l in lines {
+        let ends = l.ends_with(".") || l.ends_with("?") || l.ends_with("!") || l.ends_with("。")
+        out = if out.is_empty() || out.ends_with("\n") { "$out$l" } else { "$out $l" }
+        w += l.len()
+        // A new paragraph now and then, at the end of a sentence if there are any.
+        if ends && w > 420 || w > 900 { out = "$out\n\n"; w = 0 }
+    }
+    "${out.trim()}\n"
+}
+
+/// Without <c> and the like, and without &amp; for &.
+fn bare(l: str) -> str {
+    let out = ""
+    let first = true
+    for p in l.split("<") {
+        if first { out = p.clone(); first = false; continue }
+        let q = p.split(">")
+        if q.len() > 1 { out = "$out${p[q[0].len() + 1..]}" } else { out = "$out<$p" }
+    }
+    for (a, b) in [("&nbsp;", " "), ("&lt;", "<"), ("&gt;", ">"), ("&quot;", "\""), ("&#39;", "'"), ("&amp;", "&"), ("\u{200b}", "")] { out = out.replace(a, b) }
+    out.trim().clone()
+}

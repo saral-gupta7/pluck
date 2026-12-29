@@ -1,0 +1,412 @@
+/// What Pluck is doing, and what comes next. Nothing in here draws.
+namespace pluckapp
+
+@derive(Copy, Eq)
+pub enum Stage {
+    /// Looking whether the tools are there, and whether there are newer ones.
+    Look
+    /// Asking to install or update them; also where they can be seen at any time.
+    Ask
+    Fix
+    Blank
+    Read
+    Found
+    Pull
+    Done
+    Bad
+}
+
+@derive(Copy, Eq)
+pub enum Hit { None, Field, Main, Side, Third, Kind(u64), Choice(u64), From, To, Tools, Flower }
+
+/// Things only the window can do.
+pub enum Wants { Paste, Open(str), Show(str), Copy(str), Picture(str) }
+
+pub struct Garden {
+    pub stage: Stage = .Look
+    pub path: str = ""
+    pub into: str = ""
+    /// Where jobs write, and where it is kept what was chosen last.
+    pub dir: str = ""
+    pub store: str = ""
+    pub tools: Vec<pluck.Tool> = []
+    pub brew: bool = true
+    pub flower: Flower = new_flower()
+    pub link: str = ""
+    pub all_chosen: bool = false
+    pub found: pluck.Found = pluck.Found {}
+    pub wish: pluck.Wish = pluck.Wish {}
+    pub kinds: Vec<pluck.Kind> = []
+    pub name: str = ""
+    pub file: str = ""
+    pub far: f64 = 0.0
+    pub said: str = ""
+    pub helps: bool = false
+    /// A small word under everything, until its time is over.
+    pub hint: str = ""
+    pub hint_till: u64 = 0
+    pub loves: u64 = 0
+    pub wants: Vec<Wants> = []
+    pub job: Option<pluck.Job> = .None
+    pub thumb: Option<pluck.Job> = .None
+    pub has_thumb: bool = false
+    pic: str = ""
+    /// Which of its steps a look at the tools has come to: whether they are there, then whether they are old.
+    asking: bool = false
+    checked: u64 = 0
+    looked_at: u64 = 0
+    n: u64 = 0
+    pub now: u64 = 0
+    pub wall: u64 = 0
+    pub rev: u64 = 1
+}
+
+const DAY: u64 = 72_000_000_000_000
+
+fn Garden.start(mut g: Garden, script: str, args: Vec<str>) -> pluck.Job needs { std.sys.Process } {
+    g.n += 1
+    pluck.begin("${g.dir}/${g.n}", g.path, script, args)
+}
+fn Garden.drop_job(mut g: Garden) needs { std.sys.Fs, std.sys.Process } { if g.job is .Some(j) { j.stop() }; g.job = .None }
+pub fn Garden.end(mut g: Garden) needs { std.sys.Fs, std.sys.Process } {
+    g.drop_job()
+    if g.thumb is .Some(j) { j.stop() }
+    g.thumb = .None
+    if !g.dir.is_empty() { let _ = (try std.sys.Fs.remove_tree(g.dir)).ok() }
+}
+
+pub fn Garden.go(mut g: Garden, s: Stage) {
+    g.stage = s
+    g.rev += 1
+    g.flower.busy = s is .Look || s is .Read || s is .Fix
+    let (tx, ty, tr): (f64, f64, f64) = match s {
+        .Look => (180.0, 166.0, 70.0)
+        .Ask | .Fix => (180.0, 88.0, 42.0)
+        .Blank => (180.0, 164.0, 84.0)
+        .Read => (180.0, 164.0, 70.0)
+        .Found => (146.0, 357.0, 11.0)
+        .Pull => (180.0, 122.0, 58.0)
+        .Done => (180.0, 140.0, 66.0)
+        .Bad => (180.0, 140.0, 46.0)
+    }
+    g.flower.tx = tx
+    g.flower.ty = ty
+    g.flower.tr = tr
+    if !(s is .Pull) { g.flower.grow() }
+}
+
+pub fn Garden.hinted(mut g: Garden, t: str) { g.hint = t.clone(); g.hint_till = g.now + 5_000_000_000; g.rev += 1 }
+
+// ---------------------------------------------------------------- the tools
+
+pub fn Garden.look(mut g: Garden) needs { std.sys.Process, std.sys.Fs } {
+    g.drop_job()
+    if g.tools.len() == 0 { g.tools = pluck.tools() }
+    g.asking = false
+    g.looked_at = g.now
+    g.go(.Look)
+    g.job = .Some(g.start(pluck.LOOK, []))
+}
+/// Asks for newer ones: once a day, or when somebody wants to know.
+fn Garden.ask(mut g: Garden) needs { std.sys.Process } {
+    g.asking = true
+    g.job = .Some(g.start(pluck.ASK, pluck.to_ask(g.tools)))
+    g.rev += 1
+}
+fn Garden.fix(mut g: Garden) needs { std.sys.Process } {
+    let line = pluck.line_for(g.tools)
+    if line.is_empty() { return }
+    g.said = "Starting"
+    g.far = 0.0
+    g.go(.Fix)
+    g.job = .Some(g.start(line, []))
+}
+
+fn Garden.tools_said(mut g: Garden, code: u64, said: str) needs { std.sys.Process, std.sys.Fs } {
+    if !g.asking {
+        g.brew = pluck.looked(mut g.tools, said)
+        if pluck.missing(g.tools).len() > 0 { g.said = ""; if !(g.stage is .Ask) { g.go(.Ask) }; g.rev += 1; return }
+        if g.wall < g.checked + DAY && g.wall > g.checked && !g.helps { g.settled(); return }
+        g.ask()
+        return
+    }
+    g.asking = false
+    pluck.asked(mut g.tools, said)
+    g.helps = false
+    if pluck.stale(g.tools) { g.go(.Ask); return }
+    if code == 0 { g.checked = g.wall; g.write() } else { g.hinted("Couldn’t look for newer tools") }
+    g.settled()
+}
+/// The tools are all right. Back to a link that was waiting for them, or to an empty field.
+fn Garden.settled(mut g: Garden) needs { std.sys.Process, std.sys.Fs } { if g.link.is_empty() { g.go(.Blank) } else { g.read() } }
+
+// ---------------------------------------------------------------- links
+
+pub fn Garden.read(mut g: Garden) needs { std.sys.Process, std.sys.Fs } {
+    let u = pluck.link_in(g.link)
+    if u.is_empty() { g.hinted("That isn’t a link"); return }
+    g.link = u
+    g.all_chosen = false
+    g.drop_job()
+    if g.thumb is .Some(j) { j.stop() }
+    g.thumb = .None
+    g.has_thumb = false
+    g.go(.Read)
+    let line = pluck.ask_line(g.link)
+    g.job = .Some(g.start("exec yt-dlp --ignore-config \"$$@\"", line))
+}
+
+fn Garden.found_it(mut g: Garden, move f: pluck.Found) needs { std.sys.Process } {
+    if f.url.is_empty() { f.url = g.link.clone() }
+    let kinds: Vec<pluck.Kind> = []
+    if f.sizes.len() > 0 { kinds.push(.Video) }
+    if f.sound { kinds.push(.Sound) }
+    if !f.words.is_empty() { kinds.push(.Words) }
+    if !f.thumb.is_empty() { kinds.push(.Cover) }
+    if kinds.len() == 0 { kinds.push(.Video) }
+    if !kinds.contains(g.wish.kind) { g.wish.kind = kinds[0]; g.wish.form = "" }
+    g.wish.from = 0.0
+    g.wish.to = 0.0
+    // The size of last time, or the one below it.
+    if g.wish.size > 0 { let best: u64 = 0; for n in f.choices() { if n <= g.wish.size && n > best { best = n } }; g.wish.size = if best == 0 || f.sizes[0] == best { 0 } else { best } }
+    g.kinds = move kinds
+    if !f.thumb.is_empty() { g.pic = "${g.dir}/cover-${g.n}"; g.thumb = .Some(g.start("curl -q -fsSL -m 20 -o \"$$1.raw\" --url \"$$2\" && ffmpeg -v error -y -i \"$$1.raw\" -vf 'scale=656:300:force_original_aspect_ratio=increase,crop=656:300' -frames:v 1 \"$$1.png\"", [g.pic.clone(), f.thumb.clone()])) }
+    g.found = move f
+    g.go(.Found)
+}
+
+pub fn Garden.pull(mut g: Garden) needs { std.sys.Process, std.sys.Fs } {
+    if g.found.live { g.hinted("It’s still live. Come back when it’s over"); return }
+    g.sweep_half()
+    g.name = pluck.name_for(g.found, g.wish)
+    g.far = 0.0 - 1.0
+    g.go(.Pull)
+    let line = pluck.pull_line(g.found, g.wish, "${g.dir}/room", g.name)
+    g.job = .Some(g.start("exec yt-dlp --ignore-config \"$$@\"", line))
+}
+
+fn Garden.pulled(mut g: Garden, said: str) needs { std.sys.Fs, std.sys.Process } {
+    let room = "${g.dir}/room"
+    let at = pluck.landed(said)
+    if g.wish.kind is .Words || g.wish.kind is .Cover { at = pluck.find_named(room, g.name) }
+    if g.wish.kind is .Words {
+        if at.is_empty() { g.fail("There were no words to be had.", false); return }
+        let raw: Vec<u8> = std.sys.Fs.read(at) ?? []
+        let text = std.text.from_utf8_lossy(raw)
+        let srt = g.wish.form == "srt"
+        at = "$room/${g.name}.${if srt { "srt" } else { "txt" }}"
+        let _ = (try std.sys.Fs.write_atomic(at, if srt { text } else { pluck.plain(text) })).ok()
+    }
+    if at.is_empty() || !(std.sys.Fs.exists(at) ?? false) { g.fail("yt-dlp said it was done, but there is no file.", true); return }
+    at = pluck.bring_home(at, g.into)
+    if at.is_empty() { g.fail("Pluck couldn’t put it into Downloads.", false); return }
+    g.sweep_half()
+    g.file = at
+    g.flower.keep(0)
+    g.go(.Done)
+    g.write()
+}
+fn Garden.fail(mut g: Garden, t: str, helps: bool) { g.said = t.clone(); g.helps = helps; g.go(.Bad) }
+
+/// Everything is fetched into a room of its own, so what is half there never lies among one's downloads.
+fn Garden.sweep_half(mut g: Garden) needs { std.sys.Fs } { let _ = (try std.sys.Fs.remove_tree("${g.dir}/room")).ok() }
+
+/// Looks at what is running. Called some times a second.
+pub fn Garden.tend(mut g: Garden) needs { std.sys.Process, std.sys.Fs } {
+    if !g.hint.is_empty() && g.now > g.hint_till { g.hint = ""; g.rev += 1 }
+    let pic: Option<pluck.Job> = .None
+    if g.thumb is .Some(j) { if j.state() is .Ended(c) { if c == 0 { g.wants.push(.Picture("${g.pic}.png")) }; pic = .Some(pluck.Job { dir: j.dir.clone() }) } }
+    if pic is .Some(j) { j.sweep(); g.thumb = .None }
+    let ended: Option<(u64, str, str)> = .None
+    if g.job is .Some(j) {
+        if j.state() is .Ended(c) { ended = .Some((c, j.said(), j.wrong())) }
+        else if g.stage is .Pull {
+            let t = pluck.how_far(j.said())
+            if t != g.far { g.far = t; g.rev += 1; if t >= 0.0 { g.flower.keep(PETALS - std.num.min((t * PETALS.to_f64()).to_u64(), PETALS - 1)) } }
+        } else if g.stage is .Fix {
+            let w = pluck.last_word("${j.said()}\n${j.wrong()}")
+            if !w.is_empty() && w != g.said { g.said = w; g.rev += 1 }
+        }
+    } else if g.stage is .Ask && pluck.missing(g.tools).len() > 0 && g.now > g.looked_at + 3_000_000_000 {
+        // Somebody may be installing them in a terminal.
+        g.looked_at = g.now
+        g.asking = false
+        g.job = .Some(g.start(pluck.LOOK, []))
+    }
+    let .Some((code, said, wrong)) = move ended else { return }
+    if g.job is .Some(j) { j.sweep() }
+    g.job = .None
+    match g.stage {
+        .Look | .Ask => g.tools_said(code, said)
+        .Fix => {
+            if code != 0 { let (w, _) = pluck.why(wrong); g.hinted(if wrong.contains("Error:") { pluck.last_word(wrong) } else { w }); g.checked = 0; g.asking = false; g.go(.Ask); g.job = .Some(g.start(pluck.LOOK, [])); return }
+            // Seen for itself, not believed.
+            g.checked = g.wall
+            g.helps = false
+            g.write()
+            g.look()
+        }
+        .Read => {
+            let f: Option<pluck.Found> = if code == 0 { pluck.read_found(said) } else { .None }
+            if move f is .Some(x) { g.found_it(move x) } else { let (t, h) = pluck.why(wrong); g.fail(t, h) }
+        }
+        .Pull => if code == 0 { g.pulled(said) } else { let (t, h) = pluck.why(wrong); g.sweep_half(); g.fail(t, h) }
+        _ => ()
+    }
+}
+
+// ---------------------------------------------------------------- what is pressed
+
+/// The words on the large button, the one beside it, and the small one below.
+pub fn Garden.buttons(g: Garden) -> (str, str, str) {
+    match g.stage {
+        .Look => ("", "", if g.asking { "Skip" } else { "" })
+        .Ask => {
+            if !g.brew && pluck.line_for(g.tools).starts_with("brew") { ("Open brew.sh", "", "") }
+            else if pluck.missing(g.tools).len() > 0 { ("Install", "", "Copy the command") }
+            else if pluck.stale(g.tools) { ("Update", "", "Not now") }
+            else { ("Look for newer ones", "", "Back") }
+        }
+        .Fix => ("Stop", "", "")
+        .Blank => ("", "", "")
+        .Read => ("", "", "Stop")
+        .Found => ("Pluck", "", "")
+        .Pull => ("Stop", "", "")
+        .Done => ("Show in Finder", if g.wish.kind is .Words { "Copy" } else { "" }, "Another")
+        .Bad => (if g.helps { "Look for newer tools" } else { "Try again" }, "", if g.helps { "Try again" } else { "Another link" })
+    }
+}
+
+pub fn Garden.press(mut g: Garden, h: Hit) needs { std.sys.Process, std.sys.Fs } {
+    g.rev += 1
+    match h {
+        .Field => if g.link.is_empty() { g.wants.push(.Paste) } else { g.read() }
+        .Tools => if g.stage is .Blank || g.stage is .Found || g.stage is .Bad { g.go(.Ask) }
+        .Kind(i) => if i < g.kinds.len() && g.kinds[i] != g.wish.kind { g.wish.kind = g.kinds[i]; g.wish.form = "" }
+        .Choice(i) => g.choose(i)
+        .Main => match g.stage {
+            .Ask => {
+                if !g.brew && pluck.line_for(g.tools).starts_with("brew") { g.wants.push(.Open("https://brew.sh")) }
+                else if pluck.line_for(g.tools).is_empty() { g.go(.Look); g.ask() }
+                else { g.drop_job(); g.fix() }
+            }
+            .Fix => { g.drop_job(); g.look() }
+            .Blank => if !g.link.is_empty() { g.read() } else { g.wants.push(.Paste) }
+            .Found => g.pull()
+            .Pull => { g.drop_job(); g.sweep_half(); g.go(.Found) }
+            .Done => g.wants.push(.Show(g.file.clone()))
+            .Bad => if g.helps { g.look() } else { g.again() }
+            _ => ()
+        }
+        .Side => if g.stage is .Done { let b: Vec<u8> = std.sys.Fs.read(g.file) ?? []; g.wants.push(.Copy(std.text.from_utf8_lossy(b))); g.hinted("Copied") }
+        .Third => match g.stage {
+            .Look => { g.drop_job(); g.asking = false; g.settled() }
+            .Ask => if pluck.missing(g.tools).len() > 0 { g.wants.push(.Copy(pluck.line_for(g.tools))); g.hinted("Copied") } else { g.helps = false; g.settled() }
+            .Bad => if g.helps { g.helps = false; g.again() } else { g.fresh() }
+            _ => g.fresh()
+        }
+        _ => ()
+    }
+}
+fn Garden.again(mut g: Garden) needs { std.sys.Process, std.sys.Fs } { if g.link.is_empty() { g.fresh() } else { g.read() } }
+
+/// Back to an empty field.
+pub fn Garden.fresh(mut g: Garden) needs { std.sys.Process, std.sys.Fs } {
+    g.drop_job()
+    g.link = ""
+    g.has_thumb = false
+    g.go(.Blank)
+}
+
+/// The choices of a kind, and which of them is taken.
+pub fn Garden.choices(g: Garden) -> (Vec<str>, u64) {
+    match g.wish.kind {
+        .Video => {
+            let out: Vec<str> = []
+            let at: u64 = 0
+            let all = g.found.choices()
+            for i in 0..all.len() { out.push(pluck.size_name(all[i])); if all[i] == g.wish.size { at = i } }
+            (move out, at)
+        }
+        .Sound => (["mp3", "m4a"], if g.wish.form == "m4a" { 1 } else { 0 })
+        .Words => (["Text", "Subtitles"], if g.wish.form == "srt" { 1 } else { 0 })
+        .Cover => ([], 0)
+    }
+}
+fn Garden.choose(mut g: Garden, i: u64) {
+    match g.wish.kind {
+        .Video => { let all = g.found.choices(); if i < all.len() { g.wish.size = if i == 0 { 0 } else { all[i] } } }
+        .Sound => g.wish.form = if i == 1 { "m4a" } else { "mp3" }
+        .Words => g.wish.form = if i == 1 { "srt" } else { "" }
+        .Cover => ()
+    }
+}
+pub fn Garden.can_cut(g: Garden) -> bool { g.found.secs >= 2.0 && (g.wish.kind is .Video || g.wish.kind is .Sound) }
+/// Where the two ends of the part are, from 0 to 1.
+pub fn Garden.ends(g: Garden) -> (f64, f64) { let s = std.f64.max(g.found.secs, 0.01); (g.wish.from / s, if g.wish.to > 0.0 { g.wish.to / s } else { 1.0 }) }
+/// Moves one end to `t` of the way. They stay a second apart.
+pub fn Garden.set_end(mut g: Garden, last: bool, t: f64) {
+    let s = g.found.secs
+    let (a, b) = g.ends()
+    let x = std.f64.max(std.f64.min(t, 1.0), 0.0) * s
+    if last { x = std.f64.max(x, a * s + 1.0); g.wish.to = if x >= s - 0.05 && a <= 0.0 { 0.0 } else { std.f64.min(x, s) } }
+    else { x = std.f64.max(std.f64.min(x, b * s - 1.0), 0.0); g.wish.from = x; if g.wish.to <= 0.0 && x > 0.0 { g.wish.to = s } }
+    if g.wish.from <= 0.0 && g.wish.to >= s - 0.05 { g.wish.to = 0.0 }
+    g.rev += 1
+}
+
+pub fn Garden.type_in(mut g: Garden, t: str) needs { std.sys.Process, std.sys.Fs } {
+    if !(g.stage is .Blank) { return }
+    if g.all_chosen { g.link = ""; g.all_chosen = false }
+    if g.link.len() + t.len() < 2000 { g.link = "${g.link}${t.replace("\n", "").replace("\r", "")}" }
+    g.rev += 1
+}
+/// A link that is pasted needs no more said.
+pub fn Garden.pasted(mut g: Garden, t: str) needs { std.sys.Process, std.sys.Fs } {
+    if g.stage is .Look || g.stage is .Ask || g.stage is .Fix || g.stage is .Pull { return }
+    let u = pluck.link_in(t)
+    if u.is_empty() { if g.stage is .Blank { if t.trim().is_empty() || t.len() > 400 { g.hinted("There is no link to paste") } else { g.link = t.trim().clone(); g.all_chosen = true; g.hinted("That isn’t a link") } }; return }
+    g.link = u
+    g.read()
+}
+pub fn Garden.back(mut g: Garden) needs { std.sys.Process, std.sys.Fs } {
+    match g.stage {
+        .Look => if g.asking { g.press(.Third) }
+        .Ask => if pluck.missing(g.tools).len() == 0 { g.press(.Third) }
+        .Blank => { g.link = ""; g.all_chosen = false; g.rev += 1 }
+        .Fix => ()
+        .Pull => g.press(.Main)
+        _ => g.fresh()
+    }
+}
+pub fn Garden.rub_out(mut g: Garden) {
+    if !(g.stage is .Blank) || g.link.is_empty() { return }
+    g.link = if g.all_chosen { "" } else { g.link[..g.link.floor_char_boundary(g.link.len() - 1)].clone() }
+    g.all_chosen = false
+    g.rev += 1
+}
+
+// ---------------------------------------------------------------- what is kept
+
+pub fn Garden.recall(mut g: Garden) needs { std.sys.Fs } {
+    let b: Vec<u8> = std.sys.Fs.read("${g.store}/kept") ?? []
+    for l in std.text.from_utf8_lossy(b).split("\n") {
+        let p = l.split(" ")
+        if p.len() != 2 { continue }
+        match p[0] {
+            "checked" => g.checked = std.num.parse_u64(p[1]) ?? 0
+            "size" => g.wish.size = std.num.parse_u64(p[1]) ?? 0
+            "kind" => g.wish.kind = match p[1] { "sound" => .Sound, "words" => .Words, "cover" => .Cover, _ => .Video }
+            "form" => g.wish.form = p[1].clone()
+            _ => ()
+        }
+    }
+}
+fn Garden.write(g: Garden) needs { std.sys.Fs } {
+    if g.store.is_empty() { return }
+    let kind = match g.wish.kind { .Video => "video", .Sound => "sound", .Words => "words", .Cover => "cover" }
+    try {
+        std.sys.Fs.make_dir_all(g.store)?
+        std.sys.Fs.write_atomic("${g.store}/kept", "checked ${g.checked}\nsize ${g.wish.size}\nkind $kind\nform ${g.wish.form}\n")?
+    } catch { _ => () }
+}
