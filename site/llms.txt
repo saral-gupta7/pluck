@@ -1,0 +1,23 @@
+# Pluck
+
+> Pluck is a free, open-source and very small Mac app around yt-dlp. Paste a link and take the video, only its sound, its subtitles or its thumbnail, whole or in part. Written in Blood, for Apple silicon and macOS 15 or later.
+
+- Website: https://pluck.srlgpta.xyz/
+- Source: https://github.com/saral-gupta7/pluck
+- Download: https://github.com/saral-gupta7/pluck/releases/latest/download/pluck-macos-arm64.dmg
+- Licence: MIT
+- Author: Saral Gupta (https://www.srlgpta.xyz)
+
+## What it saves
+
+- Video, at the size you choose, up to the best there is (mp4)
+- Sound (mp3 or m4a)
+- Subtitles (plain text or srt)
+- The thumbnail (jpg)
+- Only a part, for video and sound
+
+## What it needs
+
+yt-dlp, ffmpeg and deno. Pluck shows the Homebrew command for what is missing and runs it when you press Install. It looks for newer versions about once a day and asks before it updates them. Sites that need a login don't work.
+
+The app isn't signed by Apple: allow it once in System Settings, Privacy & Security.

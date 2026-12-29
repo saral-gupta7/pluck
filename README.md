@@ -8,6 +8,7 @@
 </p>
 
 <p align="center">
+  <a href="https://pluck.srlgpta.xyz"><b>Website</b></a> ·
   <a href="https://github.com/saral-gupta7/pluck/releases/latest/download/pluck-macos-arm64.dmg"><b>Download for Mac</b></a> (3 MB, Apple silicon, macOS 15)
 </p>
 
@@ -75,4 +76,4 @@ scripts/mac.sh        # out/pluck-macos-arm64.dmg
 
 ## Licence
 
-MIT. The typeface is Geist, under the OFL.
+MIT. The typeface is Geist, under the OFL. The pictures show Big Buck Bunny, and the film on the website also Spring, both by Blender, CC BY.

@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pluck, a tiny Mac app for saving videos from links</title>
+<meta name="description" content="Paste a link and take the video, its sound, its words or its cover, whole or in part. A very small, free Mac app around yt-dlp.">
+<link rel="canonical" href="https://pluck.srlgpta.xyz/">
+<meta name="author" content="Saral Gupta">
+<meta name="robots" content="index,follow,max-image-preview:large">
+<meta name="theme-color" content="#fbf8f5" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#191617" media="(prefers-color-scheme: dark)">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Pluck">
+<meta property="og:title" content="Pluck, a tiny Mac app for saving videos from links">
+<meta property="og:description" content="Paste a link, take what you like: the video, its sound, its words or its cover.">
+<meta property="og:url" content="https://pluck.srlgpta.xyz/">
+<meta property="og:image" content="https://pluck.srlgpta.xyz/og.jpg">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="A pink flower losing its petals beside the small window of Pluck">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon.png">
+<link rel="alternate" type="text/plain" href="/llms.txt" title="Pluck for language models">
+<link rel="preload" href="/fonts/Geist.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/style.css">
+<script>document.documentElement.classList.add('js');window.va=window.va||function(){(window.vaq=window.vaq||[]).push(arguments)}</script>
+<script defer src="/_vercel/insights/script.js"></script>
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[
+{"@type":"SoftwareApplication","@id":"https://pluck.srlgpta.xyz/#app","name":"Pluck","description":"A very small Mac app around yt-dlp that saves the video, sound, subtitles or thumbnail from a link, whole or in part.","url":"https://pluck.srlgpta.xyz/","applicationCategory":"MultimediaApplication","operatingSystem":"macOS 15 or later, Apple silicon","softwareRequirements":"yt-dlp, ffmpeg and deno, which Pluck offers to install with Homebrew","downloadUrl":"https://github.com/saral-gupta7/pluck/releases/latest/download/pluck-macos-arm64.dmg","codeRepository":"https://github.com/saral-gupta7/pluck","programmingLanguage":"Blood","license":"https://opensource.org/licenses/MIT","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"image":"https://pluck.srlgpta.xyz/og.jpg","author":{"@type":"Person","name":"Saral Gupta","url":"https://www.srlgpta.xyz"}},
+{"@type":"FAQPage","mainEntity":[
+{"@type":"Question","name":"What does Pluck need to work?","acceptedAnswer":{"@type":"Answer","text":"yt-dlp, ffmpeg and deno. When one is missing, Pluck shows the Homebrew command and runs it when you press Install."}},
+{"@type":"Question","name":"Why does Pluck ask me to update first?","acceptedAnswer":{"@type":"Answer","text":"Video sites change often, and an old yt-dlp is the usual reason a download fails. Pluck looks for newer versions about once a day and asks before it updates anything."}},
+{"@type":"Question","name":"Can I save only a part of a video?","acceptedAnswer":{"@type":"Answer","text":"Yes. Pull the two ends of the line under the picture. It works for video and for sound."}}]}]}</script>
+</head>
+<body>
+<main>
+  <header>
+    <a class="name" href="/" aria-label="Pluck"><svg viewBox="-12 -12 24 24" width="22" height="22" aria-hidden="true"></svg>pluck</a>
+    <a href="https://github.com/saral-gupta7/pluck">github</a>
+  </header>
+
+  <h1>Paste a link, take what you like.</h1>
+
+  <div class="stage"><img src="/favicon.svg" width="260" height="260" alt="A pink flower with ten petals"><canvas aria-hidden="true"></canvas></div>
+  <div class="jobs" role="group" aria-label="See what Pluck takes from a link">
+    <button data-job="video">video</button><button data-job="sound">sound</button><button data-job="words">words</button><button data-job="cover">cover</button><button data-job="part">a part</button><i class="ink" aria-hidden="true"></i>
+  </div>
+  <p class="what" aria-live="off">Pull off a petal.</p>
+
+  <section class="get" aria-label="Download">
+    <a class="load" data-ledge href="https://github.com/saral-gupta7/pluck/releases/latest/download/pluck-macos-arm64.dmg"><svg viewBox="-12 -12 24 24" width="24" height="24" aria-hidden="true"></svg><span class="t">Download for Mac</span></a>
+    <p class="small">Free, 3 MB. Apple silicon, macOS 15 or later. It isn’t signed by Apple, so the first time you allow it in System Settings, Privacy &amp; Security.</p>
+  </section>
+
+  <section class="film" aria-label="Demonstration">
+    <video muted playsinline loop preload="none" width="1040" height="1120" aria-label="A recording of Pluck. It updates its tools, takes a part of Big Buck Bunny as a video, then the sound and the words of Spring."></video>
+    <div class="parts" role="group" aria-label="Parts of the film"></div>
+  </section>
+
+  <section class="notes" aria-label="Good to know">
+    <p><svg viewBox="0 0 24 24" aria-hidden="true"><path class="a1" d="M19 12a7 7 0 1 1-2.2-5.100"/><path class="a1" d="M19 4v3.500h-3.500"/><circle class="a2" cx="12" cy="12" r="1.700"/></svg><span>Asks before it installs or updates yt-dlp, ffmpeg and deno, so that an old tool doesn’t break a download.</span></p>
+    <p><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h18" opacity=".3"/><path class="b1" d="M8 12h8"/><circle class="b2" cx="8" cy="12" r="2.500"/><circle class="b3" cx="16" cy="12" r="2.500"/></svg><span>Takes only a part when you pull the two ends of the film.</span></p>
+    <p><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="9" width="11" height="11" rx="2"/><path class="c1" d="M9 6V6a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2"/></svg><span>Never writes over a file. The second one gets a number.</span></p>
+    <p><svg viewBox="0 0 24 24" aria-hidden="true"><rect class="d1" x="7" y="7" width="10" height="10" rx="2"/><circle cx="12" cy="12" r="9" opacity=".3"/></svg><span>Stop halfway and nothing half made is left behind.</span></p>
+  </section>
+
+  <footer data-ledge>
+    <p>Free, MIT licence. By <a href="https://www.srlgpta.xyz">Saral Gupta</a>. Take only what you may.</p>
+    <p>In the film: <a href="https://peach.blender.org">Big Buck Bunny</a> and <a href="https://studio.blender.org/films/spring/">Spring</a> by Blender, CC BY.</p>
+  </footer>
+</main>
+<script src="/app.js" defer></script>
+</body>
+</html>

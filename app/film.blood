@@ -1,0 +1,79 @@
+/// Films the window without opening one: somebody's hand is a script, and everything else is what the app really does.
+/// `--film SCRIPT --frames FOLDER`, with `PLUCK_PATH` at tools that only pretend, so that nothing is fetched.
+///
+///   wait STAGE | rest SECONDS | go X Y SECONDS | down | up | paste LINK | right | mark NAME
+namespace pluckapp
+
+priv const STEP: f64 = 0.03333333333
+
+priv fn name_of(s: Stage) -> str { match s { .Look => "look", .Ask => "ask", .Fix => "fix", .Blank => "blank", .Read => "read", .Found => "found", .Pull => "pull", .Done => "done", .Bad => "bad" } }
+priv fn number(w: Vec<str>, i: u64) -> f64 { if i < w.len() { std.num.parse_f64(w[i]) ?? 0.0 } else { 0.0 } }
+
+/// Writes `into/00001.png` and on, and `into/track`: for every picture where the pointer is, whether it is held, the
+/// stage, how far a fetch is, and what was marked.
+fn film(mut a: App, mut sh: ui.Window, mut sc: ui.Scene<Msg>, script: str, into: str, slow: f64) needs { std.sys.Host, ui.WindowHost } {
+    let lines: Vec<str> = []
+    for l in std.text.from_utf8_lossy(std.sys.Fs.read(script) ?? []).split("\n") { if !l.trim().is_empty() && !l.starts_with("#") { lines.push(l.trim().clone()) } }
+    let track = ""
+    let at: u64 = 0
+    let since = 0.0
+    let (x, y, fx, fy): (f64, f64, f64, f64) = (300.0, 520.0, 300.0, 520.0)
+    let held = false
+    let n: u64 = 0
+    let begun = std.perf.now_ns()
+    let t0 = a.g.now
+    while at < lines.len() && n < 4000 {
+        let marks = ""
+        // What takes no time is done at once.
+        loop {
+            if at >= lines.len() { break }
+            let w = lines[at].split(" ")
+            let over = match w[0] {
+                "wait" => name_of(a.g.stage) == w[1]
+                "rest" => since >= number(w, 1)
+                "go" => {
+                    let t = std.f64.min(since / std.f64.max(number(w, 3), 0.01), 1.0)
+                    let e = t * t * (3.0 - 2.0 * t)
+                    x = fx + (number(w, 1) - fx) * e
+                    y = fy + (number(w, 2) - fy) * e
+                    let _ = a.take(Msg.Move { x, y })
+                    t >= 1.0
+                }
+                "down" => { held = true; let _ = a.take(Msg.Down { x, y }); true }
+                "up" => { held = false; let _ = a.take(Msg.Up { x, y }); true }
+                "paste" => { a.g.pasted(w[1]); marks = "$marks paste"; true }
+                "right" => { let _ = a.take(Msg.Key(ui.KeyIn.Right)); marks = "$marks right"; true }
+                "mark" => { marks = "$marks mark:${w[1]}"; true }
+                _ => true
+            }
+            if !over { break }
+            at += 1
+            since = 0.0
+            fx = x
+            fy = y
+        }
+        since += STEP
+        n += 1
+        a.g.now = t0 + (n.to_f64() * STEP * 1.0e9).to_u64()
+        if n % 3 == 0 { a.g.tend() }
+        for w in std.mem.take(mut a.g.wants) { if w is .Picture(p) { a.hang(mut sh, p) } }
+        a.g.flower.life += (1.0 - a.g.flower.life) * STEP * 2.5
+        // Half a step twice: the springs of the flower are quick.
+        let _ = a.g.flower.step(STEP * 0.5, false)
+        let _ = a.g.flower.step(STEP * 0.5, false)
+        if a.g.has_thumb && a.cover < 1.0 { a.cover = std.f64.min(a.cover + STEP * 3.2, 1.0) }
+        sc.input(mut a, ui.Input.Tick { now_ns: 1_000_000_000 + (n.to_f64() * STEP * 1.0e9).to_u64() })
+        sc.invalidate()
+        let k = sc.step_host(a, mut sh)
+        let _ = sh.present_offscreen(mut sc, k, true)
+        let name = "00000$n"
+        let _ = sh.screenshot("$into/${name[name.len() - 5..]}.png")
+        let down: u64 = if held { 1 } else { 0 }
+        track = "$track$x $y $down ${name_of(a.g.stage)} ${a.g.far} ${a.g.flower.tint}$marks\n"
+        // The tools run by the clock on the wall, so the film must not run ahead of it.
+        let due = begun + (n.to_f64() * STEP * slow * 1.0e9).to_u64()
+        let real = std.perf.now_ns()
+        if due > real { std.sys.Clock.sleep(std.time.millis(((due - real) / 1_000_000).to_i64())) }
+    }
+    let _ = (try std.sys.Fs.write_atomic("$into/track", track)).ok()
+}

@@ -1,7 +1,7 @@
 /// Opens the window, listens, and keeps it true.
 namespace pluckapp
 
-pub const VERSION: str = "0.1.0"
+pub const VERSION: str = "0.1.1"
 
 priv const USAGE: str = "Pluck, for taking a video, its sound, its words or its cover from a link
 
@@ -47,6 +47,7 @@ fn start() -> u8 needs { std.sys.Host, std.sys.FsSys, std.tasks.Tasks, macbits.M
     let from: f64 = 0.0
     let to: f64 = 0.0
     let size: u64 = 0
+    let (script, frames) = ("", "")
     let night = false
     let hidden = false
     let i: u64 = 0
@@ -67,9 +68,11 @@ fn start() -> u8 needs { std.sys.Host, std.sys.FsSys, std.tasks.Tasks, macbits.M
             // For pictures of the window, without one: what it shows, and into which file.
             "--shot" => { shot = v; i += 1 }
             "--show" => { show = v; i += 1 }
+            "--film" => { script = v; i += 1 }
+            "--frames" => { frames = v; i += 1 }
             "--night" => night = true
             "--hidden" => hidden = true
-            _ => if !t.starts_with("-") { link = t }
+            _ => if !t.starts_with("-") { link = t } else if !t.starts_with("-psn") { std.sys.Stdio.eprintln("Pluck doesn’t know $t. --help lists what it does know"); return 2 }
         }
     }
     let g = new_garden()
@@ -79,14 +82,21 @@ fn start() -> u8 needs { std.sys.Host, std.sys.FsSys, std.tasks.Tasks, macbits.M
         g.wish = pluck.Wish { kind: match kind { "sound" => .Sound, "words" => .Words, "cover" => .Cover, _ => .Video }, size, form, from, to }
         return pulled_by_hand(mut g)
     }
-    let quiet = !shot.is_empty()
+    let quiet = !shot.is_empty() || !script.is_empty()
     let mode: ui.SurfaceMode = if quiet { .Headless { scale: ui.BackingScale.Retina2x } } else { .Standard { min_w_pt: W.to_f32(), min_h_pt: H.to_f32(), unified_toolbar: true, start_hidden: hidden } }
     let dark = if quiet { night } else { macbits.dark() }
     let sh = ui.Window.open(W.to_f32(), H.to_f32(), "Pluck", if dark { .Dark } else { .Light }, mode)
     if !sh.is_open() { std.sys.Stdio.eprintln("Pluck couldn’t open a window"); return 2 }
     dress(mut sh)
-    let a = App { g: move g, dark, still: quiet }
+    let a = App { g: move g, dark, still: !shot.is_empty() }
     let sc = ui.Scene.open<Msg>(256, W.to_f32(), H.to_f32())
+    if !script.is_empty() {
+        a.g.look()
+        film(mut a, mut sh, mut sc, script, frames, 4.0)
+        a.g.end()
+        sh.close()
+        return 0
+    }
     if quiet {
         pose(mut a, mut sh, show)
         let _ = a.g.flower.step(0.1, true)

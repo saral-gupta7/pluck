@@ -106,11 +106,11 @@ fn Found.pick_words(mut f: Found, c: std.json.Cursor) fails { std.json.Bad } {
     }
 }
 
-/// The sizes worth a choice: the largest, and those of the usual ones that are smaller.
+/// The sizes worth a choice: the largest, and up to four more that are clearly smaller than the one before. Wide films
+/// come in sizes of their own, like 858 and 536.
 pub fn Found.choices(f: Found) -> Vec<u64> {
-    if f.sizes.len() == 0 { return [] }
-    let out: Vec<u64> = [f.sizes[0]]
-    for n in [2160u64, 1440, 1080, 720, 480, 360] { if out.len() < 5 && n < f.sizes[0] && f.sizes.contains(n) { out.push(n) } }
+    let out: Vec<u64> = []
+    for n in f.sizes { if out.len() == 0 || out.len() < 5 && n >= 300 && n * 5 <= out[out.len() - 1] * 4 { out.push(n) } }
     out
 }
 pub fn size_name(n: u64) -> str { if n >= 4320 { "8K" } else if n >= 2160 { "4K" } else { "${n}p" } }

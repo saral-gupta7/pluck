@@ -3,3 +3,4 @@
 .blood/
 .DS_Store
 .env*
+.vercel

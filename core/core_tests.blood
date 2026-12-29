@@ -77,3 +77,10 @@ test "what went wrong is said shortly" {
     let (b, _) = why("ERROR: [site] 12: Something odd happened. Please report this")
     assert b == "Something odd happened"
 }
+
+test "sizes to choose from" {
+    assert (Found { sizes: [2160, 1440, 1080, 720, 480, 360, 240, 144] }).choices() == [2160, 1440, 1080, 720, 480]
+    assert (Found { sizes: [858, 804, 536, 358, 268, 180] }).choices() == [858, 536, 358]
+    assert (Found { sizes: [240, 144] }).choices() == [240]
+    assert (Found {}).choices().len() == 0
+}
