@@ -15,10 +15,11 @@ priv const YTDLP: str = """
 #!/bin/sh
 case " $$* " in
   *" -J "*|*" --dump-single-json "*) case "$$*" in *bad*) echo 'ERROR: [x] 1: Video unavailable' >&2; exit 1 ;; esac
-    echo '{"title":"A film","duration":60,"channel":"Me","webpage_url":"https://a.b/c","formats":[{"vcodec":"h","acodec":"a","height":720,"width":1280},{"vcodec":"h","acodec":"a","height":360,"width":640}],"subtitles":{"en":[]}}'; exit 0 ;;
+    echo '{"title":"A film","duration":60,"channel":"Me","webpage_url":"https://a.b/c","formats":[{"vcodec":"h","acodec":"a","height":720,"width":1280},{"vcodec":"h","acodec":"a","height":360,"width":640}],"subtitles":{"en":[]},"thumbnail":"file:///none/x.webp?v=1"}'; exit 0 ;;
 esac
-while [ $$# -gt 0 ]; do case "$$1" in -P) dir=$$2 ;; -o) name=$$2 ;; --skip-download) words=1 ;; esac; shift; done
+while [ $$# -gt 0 ]; do case "$$1" in -P) dir=$$2 ;; -o) name=$$2 ;; --skip-download) words=1 ;; --write-thumbnail) cover=webp; [ -f "$$(dirname "$$0")/../nowebp" ] && cover=jpg ;; --convert-thumbnails) cover=$$2 ;; esac; shift; done
 mkdir -p "$$dir"; f=$$dir/$${name%%.%*}
+[ -n "$$cover" ] && { echo iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg== | /usr/bin/base64 -D >"$$f.$$cover"; exit 0; }
 [ -n "$$words" ] && { printf 'WEBVTT\n\n00:00.000 --> 00:01.000\nhello\n' >"$$f.en.vtt"; exit 0; }
 echo 'PLUCK 30 100 NA h a'
 echo half >"$$f.mp4"
@@ -59,7 +60,7 @@ test "missing tools are asked for, installed, and then a link is fetched" {
         assert g.stage is .Read
         past(mut g, .Read)
         assert g.stage is .Found
-        assert g.kinds.len() == 3
+        assert g.kinds.len() == 4
         g.press(.Choice(1))
         assert g.wish.size == 360
         g.press(.Main)
@@ -82,7 +83,34 @@ test "missing tools are asked for, installed, and then a link is fetched" {
             past(mut g, .Pull)
             assert g.stage is .Done
             assert g.file == "$dir/home/A film.$form"
+            // What was fetched is there to be read, with its times if it has them.
+            assert g.reads()
+            assert g.lines.len() == 1
+            assert g.lines[0].text == "hello"
+            assert g.lines[0].at == if form == "srt" { "0:00" } else { "" }
         }
+        // The cover, as each of what it can be.
+        g.go(.Found)
+        g.press(.Kind(3))
+        let (forms, _) = g.choices()
+        assert forms == ["jpg", "png", "heic", "webp"]
+        for i in 0..forms.len() {
+            g.go(.Found)
+            g.press(.Choice(i))
+            g.press(.Main)
+            past(mut g, .Pull)
+            assert g.stage is .Done
+            assert !g.reads()
+            assert g.file == "$dir/home/A film.${forms[i]}"
+            assert there(g.file)
+        }
+        // A webp that turns out to be none is not passed off as one.
+        let _ = (try std.sys.Fs.write_atomic("$dir/nowebp", "")).ok()
+        g.go(.Found)
+        g.press(.Main)
+        past(mut g, .Pull)
+        assert g.stage is .Found
+        assert !g.hint.is_empty()
         g.end()
         assert !there("$dir/jobs")
     }? }

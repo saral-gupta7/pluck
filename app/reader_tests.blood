@@ -1,0 +1,57 @@
+/// The sheet fetched words are read on.
+namespace pluckapp
+
+test "words are broken where they should be, and nothing is lost" {
+    let wide: Map<u32, f64> = Map.new<u32, f64>()
+    for c in [32u32, 97u32, 98u32, 0x65e5u32] { wide.insert(c, 10.0) }
+    let t = "aa bb aabb a"
+    let got: Vec<str> = []
+    for (p, q) in broken(t, 50.0, wide) { got.push(t[p..q].clone().trim().clone()) }
+    assert got == ["aa bb", "aabb", "a"]
+    // A word too long for a line, and a tongue without spaces.
+    let odd: Vec<(str, u64)> = [("aaaaaaaaaaaa", 3), ("日日日日日日日", 2), ("aa 日日日日日", 2), ("", 0)]
+    for (s, n) in odd {
+        let all = broken(s, 50.0, wide)
+        assert all.len() == n
+        let end: u64 = 0
+        for (p, q) in all { assert p == end; assert q > p; end = q }
+        assert end == s.len()
+    }
+}
+
+test "the sheet stops at its ends" {
+    let r = Reader { tall: SHEET_H + 100.0 }
+    r.by(-50.0, false)
+    assert r.y == 0.0
+    r.by(70.0, false)
+    assert r.y == 70.0
+    r.by(900.0, true)
+    assert r.y == 70.0
+    for _ in 0..400u64 { let _ = r.glide(0.016) }
+    assert r.y == 100.0
+    let small = Reader { tall: 20.0 }
+    small.by(50.0, false)
+    assert small.y == 0.0
+}
+
+test "keys and the wheel move the words" {
+    provide { std.sys.Host } {
+        let a = App { g: Garden {}, sheet: Reader { tall: 900.0 } }
+        a.g.wish.kind = .Words
+        a.g.lines = [pluck.Line { text: "hello" }]
+        a.g.go(.Done)
+        assert a.take(Msg.Wheel { dy: 40.0, soft: false })
+        assert a.sheet.y == 40.0
+        assert a.take(Msg.Key(ui.KeyIn.Down))
+        assert a.sheet.to == 97.0
+        assert a.take(Msg.Key(ui.KeyIn.End))
+        assert a.sheet.to == a.sheet.most()
+        assert a.take(Msg.Key(ui.KeyIn.Home))
+        assert a.sheet.to == 0.0
+        assert a.take(Msg.Text(" "))
+        assert a.sheet.to > 100.0
+        // ⌘C takes the words, not the link.
+        assert a.take(Msg.Cmd('c'))
+        assert a.g.hint == "Copied"
+    }
+}

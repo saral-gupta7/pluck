@@ -12,8 +12,8 @@
 
 - Video, at the size you choose, up to the best there is (mp4)
 - Sound (mp3 or m4a)
-- Subtitles (plain text or srt)
-- The thumbnail (jpg)
+- Subtitles (plain text or srt), shown in the window to read and copy
+- The thumbnail (jpg, png or heic, and webp where the site has one)
 - Only a part, for video and sound
 
 ## What it needs

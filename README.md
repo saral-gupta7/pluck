@@ -12,14 +12,14 @@
   <a href="https://github.com/saral-gupta7/pluck/releases/latest/download/pluck-macos-arm64.dmg"><b>Download for Mac</b></a> (3 MB, Apple silicon, macOS 15)
 </p>
 
-![Pluck asking to update its tools, choosing a part of a film, and fetching it](design/screens.jpg)
+![Pluck asking to update its tools, choosing a part of a film, fetching it, and showing the subtitles of another](design/screens.jpg)
 
 ## What it does
 
 - **Video.** Choose the size, up to the best there is. Up to 1080p you get H.264 and AAC where the site has them, which every Mac plays.
 - **Sound.** MP3 or M4A.
-- **Words.** The subtitles as plain text or as an SRT file.
-- **Cover.** The thumbnail as a JPEG.
+- **Words.** The subtitles as plain text or as an SRT file. You can read, scroll and copy them in the window as soon as they are there.
+- **Cover.** The thumbnail as JPG, PNG or HEIC, and as WebP where the site has one.
 - **Only a part.** Pull the two ends under the picture. Works for video and sound.
 
 A petal falls for every tenth of the way. Everything lands in Downloads, and nothing there is ever overwritten.
@@ -41,7 +41,9 @@ Nothing is installed or updated without a press.
 | `⌘V` | paste a link |
 | `Enter` | the large button |
 | `←` `→` | video, sound, words, cover |
-| `↑` `↓` | size or format |
+| `↑` `↓` | size or format, or scroll the words |
+| `Space` | the next page of the words |
+| `⌘C` | copy the words, or the link |
 | `Esc` | back, or stop |
 | `⌘N` | another link |
 
@@ -76,4 +78,4 @@ scripts/mac.sh        # out/pluck-macos-arm64.dmg
 
 ## Licence
 
-MIT. The typeface is Geist, under the OFL. The pictures show Big Buck Bunny, and the film on the website also Spring, both by Blender, CC BY.
+MIT. The typeface is Geist, under the OFL. The pictures show Big Buck Bunny, the subtitles are those of Sintel, and the film on the website also shows Spring, all by Blender, CC BY.

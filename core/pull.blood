@@ -8,13 +8,30 @@ pub struct Wish {
     pub kind: Kind = .Video
     /// Lines, or 0 for the most there are.
     pub size: u64 = 0
-    /// mp3 or m4a, txt or srt.
+    /// One of `forms`, or nothing for the first of them.
     pub form: str = ""
     /// Only this part, in seconds. All of it when `to` is 0.
     pub from: f64 = 0.0
     pub to: f64 = 0.0
 }
 pub fn Wish.cuts(w: Wish) -> bool { w.to > 0.0 && (w.kind is .Video || w.kind is .Sound) }
+
+/// What a kind can be saved as, the usual one first.
+pub fn forms(k: Kind, f: Found) -> Vec<str> {
+    match k {
+        .Video => []
+        .Sound => ["mp3", "m4a"]
+        .Words => ["txt", "srt"]
+        .Cover => if f.webp { ["jpg", "png", "heic", "webp"] } else { ["jpg", "png", "heic"] }
+    }
+}
+
+/// `a, b or c`
+pub fn in_words(all: Vec<str>) -> str {
+    let out = ""
+    for i in 0..all.len() { out = if i == 0 { all[i].clone() } else if i + 1 == all.len() { "$out or ${all[i]}" } else { "$out, ${all[i]}" } }
+    out
+}
 
 /// A title as a file's name.
 pub fn file_name(title: str) -> str {
@@ -72,7 +89,8 @@ pub fn pull_line(f: Found, w: Wish, dir: str, name: str) -> Vec<str> {
             out.append_move(move ["-f", if form == "m4a" { "ba[ext=m4a]/ba/b" } else { "ba/b" }, "-x", "--audio-format", form, "--audio-quality", "0"])
         }
         .Words => out.append_move(move ["--skip-download", "--write-subs", "--write-auto-subs", "--sub-langs", f.words.clone(), "--sub-format", "vtt/best", "--convert-subs", if w.form == "srt" { "srt" } else { "vtt" }])
-        .Cover => out.append_move(move ["--skip-download", "--write-thumbnail", "--convert-thumbnails", "jpg"])
+        // A webp is taken as it comes. A heic is made of a png, by `as_heic`.
+        .Cover => { out.append_move(move ["--skip-download", "--write-thumbnail"]); if w.form != "webp" { out.append_move(move ["--convert-thumbnails", if w.form == "png" || w.form == "heic" { "png" } else { "jpg" }]) } }
     }
     if w.cuts() { out.append_move(move ["--download-sections", "*${point(w.from)}-${point(w.to)}", "--force-keyframes-at-cuts"]) }
     out.append_move(move ["--", f.url.clone()])
@@ -104,6 +122,12 @@ pub fn landed(said: str) -> str { let out = ""; for l in said.split("\n") { if l
 pub fn find_named(dir: str, name: str) -> str needs { std.sys.Fs } {
     if (try std.sys.Fs.list(dir)).ok() is .Some(all) { for x in all { if x.name.starts_with("$name.") { return "$dir/${x.name}" } } }
     ""
+}
+
+/// Every Mac can make one. Says where it is, or nothing.
+pub fn as_heic(png: str) -> str needs { std.sys.Process } {
+    let to = "${png[..png.len() - 4]}.heic"
+    if png.ends_with(".png") && run_quietly(["/usr/bin/sips", "-s", "format", "heic", "-s", "formatOptions", "90", png.clone(), "--out", to.clone()], []) { to } else { "" }
 }
 
 /// What went wrong, in a few words, and whether a newer yt-dlp may help.

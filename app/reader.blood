@@ -1,0 +1,113 @@
+/// Where fetched words are read: a sheet that scrolls.
+namespace pluckapp
+
+pub const SHEET_X: f64 = 16.0
+pub const SHEET_Y: f64 = 82.0
+pub const SHEET_W: f64 = 328.0
+pub const SHEET_H: f64 = 214.0
+priv const LINE: f64 = 19.0
+priv const TYPE: f64 = 12.5
+priv const TIME: f64 = 10.5
+priv const EDGE: f64 = 14.0
+
+/// One line on the sheet. `y` is its middle, from the top of all there is.
+pub struct Row { pub y: f64, pub at: str = "", pub text: str }
+
+pub struct Reader {
+    pub rows: Vec<Row> = []
+    /// How tall all of it is, how far one has read, and how far one is on the way to.
+    pub tall: f64 = 0.0
+    pub y: f64 = 0.0
+    pub to: f64 = 0.0
+    /// Where the words start, right of the times if there are any.
+    pub left: f64 = EDGE
+    laid: u64 = 0
+}
+
+/// Where `t` is broken so that nothing is wider than `most`: from and to of every line. `wide` has how wide a letter is.
+pub fn broken(t: str, most: f64, wide: Map<u32, f64>) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let from: u64 = 0
+    let good: u64 = 0
+    let i: u64 = 0
+    let x: f64 = 0.0
+    let x_good: f64 = 0.0
+    while i < t.len() {
+        let c = std.text.scalar_at(t, i)
+        let n = std.num.max(std.text.scalar_len(t.byte(i)), 1)
+        // Chinese and Japanese have no spaces to wait for.
+        if c >= 0x2e80 && c < 0xac00 && i > from { good = i; x_good = x }
+        let w = wide.get(c) ?? TYPE
+        if x + w > most && c != 32 && i > from {
+            if good > from { out.push((from, good)); from = good; x -= x_good } else { out.push((from, i)); from = i; x = 0.0 }
+            good = from
+            x_good = 0.0
+        }
+        x += w
+        i += n
+        if c == 32 { good = i; x_good = x }
+    }
+    if from < t.len() { out.push((from, t.len())) }
+    out
+}
+
+/// Lays the words out once, when there are new ones.
+fn App.lay(mut a: App, sh: ui.Window) needs { ui.WindowHost } {
+    if a.sheet.laid == a.g.read_n { return }
+    let wide: Map<u32, f64> = Map.new<u32, f64>()
+    let time = 0.0
+    for l in a.g.lines {
+        let i: u64 = 0
+        while i < l.text.len() {
+            let c: u32 = std.text.scalar_at(l.text, i)
+            i += std.num.max(std.text.scalar_len(l.text.byte(i)), 1)
+            if !wide.contains(c) { let w: f64 = sh.measure_text(std.text.from_scalar(c), TYPE.to_f32(), SANS, "").to_f64(); wide.insert(c, w) }
+        }
+        if !l.at.is_empty() { time = std.f64.max(time, sh.measure_text(l.at, TIME.to_f32(), MONO, "").to_f64()) }
+    }
+    let left = if time > 0.0 { EDGE + time.ceil() + 12.0 } else { EDGE }
+    let s = Reader { left, laid: a.g.read_n }
+    let y = 12.0
+    for l in a.g.lines {
+        let first = true
+        for (p, q) in broken(l.text, SHEET_W - left - EDGE, wide) {
+            s.rows.push(Row { y: y + LINE * 0.5, at: if first { l.at.clone() } else { "" }, text: l.text[p..q].clone().trim().clone() })
+            first = false
+            y += LINE
+        }
+        y += if time > 0.0 { 5.0 } else { 9.0 }
+    }
+    s.tall = y + 4.0
+    a.sheet = move s
+    a.g.rev += 1
+}
+
+pub fn Reader.most(r: Reader) -> f64 { std.f64.max(r.tall - SHEET_H, 0.0) }
+/// `soft` goes there by and by.
+pub fn Reader.by(mut r: Reader, d: f64, soft: bool) { r.to = std.f64.max(std.f64.min(r.to + d, r.most()), 0.0); if !soft { r.y = r.to } }
+/// True while it is on its way.
+pub fn Reader.glide(mut r: Reader, dt: f64) -> bool {
+    if r.y == r.to { return false }
+    r.y += (r.to - r.y) * std.f64.min(dt * 16.0, 1.0)
+    if (r.to - r.y).abs() < 0.3 { r.y = r.to }
+    true
+}
+
+fn App.draw_sheet(a: App, mut v: ui.View<Msg>, c: Look) {
+    plate(mut v, "sheet", SHEET_X, SHEET_Y, SHEET_W, SHEET_H, Paint { round: 12.0, fill: c.plate })
+    for i in 0..a.sheet.rows.len() {
+        let y = a.sheet.rows[i].y - a.sheet.y
+        if y < 0.0 - LINE * 0.5 { continue }
+        if y > SHEET_H + LINE * 0.5 { break }
+        words(mut v, "at$i", SHEET_X + EDGE, SHEET_Y + y, 80.0, .Left, a.sheet.rows[i].at, TIME, MONO, c.faint, 1.0)
+        words(mut v, "row$i", SHEET_X + a.sheet.left, SHEET_Y + y, SHEET_W, .Left, a.sheet.rows[i].text, TYPE, SANS, c.text, 1.0)
+    }
+    // What stands out above and below is covered, and the edge goes over that.
+    plate(mut v, "above", 0.0, SHEET_Y - LINE - 1.0, W, LINE + 1.0, Paint { fill: c.ground })
+    plate(mut v, "below", 0.0, SHEET_Y + SHEET_H, W, LINE + 1.0, Paint { fill: c.ground })
+    plate(mut v, "edge", SHEET_X, SHEET_Y, SHEET_W, SHEET_H, Paint { round: 12.0, alpha: 0.0, edge: c.line, edge_alpha: 1.0 })
+    if a.sheet.most() > 0.0 {
+        let h = std.f64.max((SHEET_H - 16.0) * SHEET_H / a.sheet.tall, 22.0)
+        plate(mut v, "thumb", SHEET_X + SHEET_W - 7.0, SHEET_Y + 8.0 + (SHEET_H - 16.0 - h) * a.sheet.y / a.sheet.most(), 3.0, h, Paint { round: 1.5, fill: a.g.flower.shown, alpha: 0.9 })
+    }
+}

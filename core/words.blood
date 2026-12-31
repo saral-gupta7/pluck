@@ -1,22 +1,33 @@
 /// What is said in a film, as plain text.
 namespace pluck
 
+/// Some words, and when they are said.
+pub struct Line { pub at: str = "", pub text: str }
+
+/// The words as they are read: paragraphs, or with their times.
+pub fn to_read(vtt: str, times: bool) -> Vec<Line> {
+    let out: Vec<Line> = []
+    if !times { for p in plain(vtt).split("\n\n") { if !p.trim().is_empty() { out.push(Line { text: p.trim().clone() }) } }; return out }
+    for (at, t) in said(vtt) {
+        let n = out.len()
+        if n > 0 && out[n - 1].at == at { out[n - 1].text = "${out[n - 1].text} $t" } else { out.push(Line { at: at.clone(), text: t.clone() }) }
+    }
+    out
+}
+
+/// `00:01:02,500 --> …` as 1:02.
+fn when(l: str) -> str {
+    let s: f64 = 0.0
+    for p in l.split("-->")[0].trim().replace(",", ".").split(":") { s = s * 60.0 + (std.num.parse_f64(p) ?? 0.0) }
+    clock(s)
+}
+
 /// Leaves the times out of a file of subtitles, and what is said twice: lines a machine heard come rolling, each once
 /// more with the next.
 pub fn plain(vtt: str) -> str {
-    let lines: Vec<str> = []
-    let on = false
-    for l in vtt.replace("\r", "").split("\n") {
-        if l.contains("-->") { on = true; continue }
-        if l.trim().is_empty() { on = false; continue }
-        if !on { continue }
-        let t = bare(l)
-        if t.is_empty() || lines.len() > 0 && lines[lines.len() - 1] == t || lines.len() > 1 && lines[lines.len() - 2] == t { continue }
-        lines.push(t)
-    }
     let out = ""
     let w: u64 = 0
-    for l in lines {
+    for (_, l) in said(vtt) {
         let ends = l.ends_with(".") || l.ends_with("?") || l.ends_with("!") || l.ends_with("。")
         out = if out.is_empty() || out.ends_with("\n") { "$out$l" } else { "$out $l" }
         w += l.len()
@@ -24,6 +35,23 @@ pub fn plain(vtt: str) -> str {
         if ends && w > 420 || w > 900 { out = "$out\n\n"; w = 0 }
     }
     "${out.trim()}\n"
+}
+
+/// Every line once, with the time it comes at.
+fn said(vtt: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let on = false
+    let at = ""
+    for l in vtt.replace("\r", "").split("\n") {
+        if l.contains("-->") { on = true; at = when(l); continue }
+        if l.trim().is_empty() { on = false; continue }
+        if !on { continue }
+        let t = bare(l)
+        let n = out.len()
+        if t.is_empty() || n > 0 && out[n - 1].1 == t || n > 1 && out[n - 2].1 == t { continue }
+        out.push((at.clone(), t))
+    }
+    out
 }
 
 /// Without <c> and the like, and without &amp; for &.

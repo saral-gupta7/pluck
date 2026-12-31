@@ -22,6 +22,7 @@ pub enum Msg {
     Away
     Key(ui.KeyIn)
     Cmd(u32)
+    Wheel { dy: f64, soft: bool }
     Text(str)
 }
 
@@ -36,6 +37,7 @@ pub struct App {
     pub pic: ui.ImageId = ui.ImageId.none()
     /// How far the cover has come in.
     pub cover: f64 = 0.0
+    pub sheet: Reader = Reader {}
 }
 
 /// Where what can be pressed is.
@@ -172,7 +174,11 @@ impl ui.App<Msg> for App {
                         words(mut v, "what", 180.0, 294.0, 320.0, .Mid, t, 12.0, SANS, c.faint, 1.0)
                     }
                     .Found | .Pull => a.draw_found(mut v, c)
-                    .Done => {
+                    .Done => if a.g.reads() {
+                        a.draw_sheet(mut v, c)
+                        let t = if a.g.hint.is_empty() { cut_mid(mut v, std.path.file_name(a.g.file) ?? "", 326.0, 12.0, SANS) } else { a.g.hint.clone() }
+                        words(mut v, "file", 180.0, 66.0, 328.0, .Mid, t, 12.0, SANS, c.soft, 1.0)
+                    } else {
                         let kind = match a.g.wish.kind { .Video => "Plucked", .Sound => "The sound is yours", .Words => "In so many words", .Cover => "The cover is yours" }
                         words(mut v, "done", 180.0, 238.0, 320.0, .Mid, kind, 15.0, SANS, c.text, 1.0)
                         let t = cut_mid(mut v, std.path.file_name(a.g.file) ?? "", 300.0, 12.0, SANS)
@@ -190,7 +196,7 @@ impl ui.App<Msg> for App {
                 words(mut v, "tools", 306.0, 20.0, 80.0, .Right, "tools", 11.0, SANS, c.faint, o)
             }
             let hint: f64 = if a.g.hint.is_empty() { 0.0 } else { 1.0 }
-            if hint > 0.0 { let y: f64 = match a.g.stage { .Blank => 372.0, .Found => 388.0, _ => 296.0 }; words(mut v, "hint", 180.0, y, 330.0, .Mid, a.g.hint, 11.5, SANS, c.soft, 1.0) }
+            if hint > 0.0 && !a.g.reads() { let y: f64 = match a.g.stage { .Blank => 372.0, .Found => 388.0, _ => 296.0 }; words(mut v, "hint", 180.0, y, 330.0, .Mid, a.g.hint, 11.5, SANS, c.soft, 1.0) }
             // The flower is over everything, and nothing is pressed through it but by hand.
             let none = v.style(ui.Style { blocks_input: false })
             v.canvas_styled("flower", ui.Size { w: W.to_f32(), h: H.to_f32() }, none) { mut k, _ => a.g.flower.paint(mut k, a.x, a.y) }
@@ -210,9 +216,10 @@ priv fn heard(e: ui.InputEvent) -> ui.Reply<Msg> {
         .Leave => .Send(Msg.Away)
         .Key { key, .. } => {
             if key is .Char { ch } { if e.mods.cmd { return .Send(Msg.Cmd(if ch >= 'A' && ch <= 'Z' { ch + 32 } else { ch })) } }
-            match key { .Enter | .Escape | .Backspace | .Left | .Right | .Up | .Down | .Tab => .Send(Msg.Key(key)), _ => .Pass }
+            match key { .Enter | .Escape | .Backspace | .Left | .Right | .Up | .Down | .Tab | .PageUp | .PageDown | .Home | .End => .Send(Msg.Key(key)), _ => .Pass }
         }
         .Text { text } => .Send(Msg.Text(text.clone()))
+        .Wheel { dy, precise, .. } => .Send(Msg.Wheel { dy: if precise { dy.to_f64() } else { dy.to_f64() * 40.0 }, soft: !precise })
         _ => .Pass
     }
 }
@@ -348,5 +355,4 @@ fn App.draw_found(a: App, mut v: ui.View<Msg>, c: Look) {
         words(mut v, "ct$i", x + (CHIP - 6.0) * 0.5, 307.0, CHIP, .Mid, all[i], 11.5, SANS, mix(c.soft, c.text, std.f64.max(s, o)), 1.0)
     }
     if a.g.wish.kind is .Words && a.g.found.heard { words(mut v, "heard", 342.0, 307.0, 160.0, .Right, "written down by a machine", 11.0, SANS, c.faint, 1.0) }
-    if a.g.wish.kind is .Cover { words(mut v, "jpg", 180.0, 307.0, 300.0, .Mid, "the whole picture, as a jpg", 11.5, SANS, c.faint, 1.0) }
 }

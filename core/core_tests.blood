@@ -71,6 +71,32 @@ test "names, times and words" {
     assert plain("WEBVTT\n\n00:00.000 --> 00:01.000\nhello <c>there</c>\n\n00:01.000 --> 00:02.000\nhello there\nyou &amp; me\n") == "hello there you & me\n"
 }
 
+test "words with their times" {
+    let t = "1\n01:00:01,200 --> 01:00:02,000\nhello\nyou\n\n2\n01:00:02,000 --> 01:00:04,000\nyou\nthere\n"
+    let all = to_read(t, true)
+    assert all.len() == 2
+    assert all[0].at == "1:00:01"
+    assert all[0].text == "hello you"
+    assert all[1].text == "there"
+    let bare = to_read(t, false)
+    assert bare.len() == 1
+    assert bare[0].at == ""
+    assert bare[0].text == "hello you there"
+    assert to_read("", true).len() == 0
+}
+
+test "covers are asked for as what they should be" {
+    let f = Found { url: "https://a.b/c", title: "x" }
+    assert forms(.Cover, f) == ["jpg", "png", "heic"]
+    for (form, want) in [("", "jpg"), ("png", "png"), ("heic", "png")] {
+        let l = pull_line(f, Wish { kind: .Cover, form: form.clone() }, "/d", "x")
+        assert l.contains("--convert-thumbnails")
+        assert l.contains(want)
+    }
+    assert !pull_line(f, Wish { kind: .Cover, form: "webp" }, "/d", "x").contains("--convert-thumbnails")
+    assert in_words(["a", "b", "c"]) == "a, b or c"
+}
+
 test "what went wrong is said shortly" {
     let (a, _) = why("ERROR: [vimeo] 76979871: The web client only works when logged-in. Use --cookies")
     assert a.starts_with("The site wants you signed in")

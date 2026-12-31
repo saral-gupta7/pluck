@@ -67,8 +67,8 @@ const TINT = { rest: '#f2a2b4', video: '#a0cff2', sound: '#f3b08a', words: '#c6b
 const says = {
   video: 'At the size you choose, up to the best there is.',
   sound: 'Only the sound, as mp3 or m4a.',
-  words: 'The subtitles, as plain text or with their times.',
-  cover: 'The thumbnail, as a picture.',
+  words: 'The subtitles, to read right there, with or without their times.',
+  cover: 'The thumbnail, as jpg, png, heic or webp.',
   part: 'Pull the two ends, and get what is between them.',
 }
 const order = Object.keys(says), stage = $('.stage'), cv = $('canvas', stage), cx = cv.getContext('2d'), what = $('.what')
@@ -285,7 +285,7 @@ load.addEventListener('click', () => {
 function swap(s) { text.innerHTML = [...s].map(c => `<span>${c}</span>`).join(''); [...text.children].forEach((c, i) => c.animate([{ opacity: 0, transform: 'translateY(9px) rotate(18deg)' }, { opacity: 1, transform: 'none' }], { duration: 480, delay: i * 18, easing: 'cubic-bezier(.2,1.3,.4,1)', fill: 'backwards' })) }
 
 // ── the film ────────────────────────────────────────────────────────────
-const film = $('video'), parts = $('.parts'), PARTS = [['tools', 0, '#f2a2b4'], ['link', 7.1, '#f2a2b4'], ['a part', 11.4, '#dcea8c'], ['sound', 24.2, '#f3a8a0'], ['words', 37, '#f3a8a0']]
+const film = $('video'), parts = $('.parts'), PARTS = [['tools', 0, '#f2a2b4'], ['link', 7.1, '#f2a2b4'], ['a part', 11.4, '#dcea8c'], ['sound', 24.2, '#f3a8a0'], ['words', 36.9, '#f3a8a0'], ['cover', 51.2, '#dcea8c']]
 parts.innerHTML = PARTS.map(([n, , c]) => `<button style="--c:${c}">${n}</button>`).join('')
 const which = () => { const n = night.matches ? 'dark' : 'light'; film.poster = `/demo-${n}.webp`; film.src = `/demo-${n}.mp4` }
 which(); night.addEventListener('change', () => { which(); if (calm.matches) draw(1); else film.play().catch(() => {}) })
@@ -293,7 +293,7 @@ const cells = $$('button', parts)
 let stopped = calm.matches
 cells.forEach((b, i) => b.addEventListener('click', () => { stopped = false; film.currentTime = PARTS[i][1] + .05; film.play().catch(() => {}) }))
 const follow = () => {
-  const t = film.currentTime, end = film.duration || 47
+  const t = film.currentTime, end = film.duration || 62
   cells.forEach((b, i) => { const a = PARTS[i][1], z = PARTS[i + 1]?.[1] ?? end; b.style.setProperty('--p', clamp((t - a) / (z - a))); b.classList.toggle('now', t >= a && t < z) })
   if (!film.paused) requestAnimationFrame(follow)
 }

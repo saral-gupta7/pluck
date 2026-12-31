@@ -1,13 +1,13 @@
 /// Opens the window, listens, and keeps it true.
 namespace pluckapp
 
-pub const VERSION: str = "0.1.1"
+pub const VERSION: str = "0.1.2"
 
 priv const USAGE: str = "Pluck, for taking a video, its sound, its words or its cover from a link
 
   pluck [LINK]
   --pull LINK       fetch it without a window, and say where it is
-      --kind video|sound|words|cover   --size 720   --form mp3|m4a|txt|srt
+      --kind video|sound|words|cover   --size 720   --form mp3|m4a, txt|srt, jpg|png|heic|webp
       --from SECONDS --to SECONDS      --into FOLDER
   --version
 "
@@ -99,6 +99,7 @@ fn start() -> u8 needs { std.sys.Host, std.sys.FsSys, std.tasks.Tasks, macbits.M
     }
     if quiet {
         pose(mut a, mut sh, show)
+        a.lay(sh)
         let _ = a.g.flower.step(0.1, true)
         for n in 1..5u64 {
             sc.input(mut a, ui.Input.Tick { now_ns: n * 900_000_000 })
@@ -129,6 +130,7 @@ fn pulled_by_hand(mut g: Garden) -> u8 needs { std.sys.Host } {
     if g.stage is .Read { wait_for(mut g, .Read) }
     if g.stage is .Found {
         let has = g.kinds.contains(wish.kind)
+        if !form_fits(wish, g.found) { std.sys.Stdio.eprintln("It can be had as ${pluck.in_words(pluck.forms(wish.kind, g.found))}, not as ${wish.form}"); g.end(); return 2 }
         if !has { std.sys.Stdio.eprintln("There is none of that at this link"); g.end(); return 1 }
         g.wish = pluck.Wish { size: if wish.size > 0 && g.found.sizes.len() > 0 && wish.size >= g.found.sizes[0] { 0 } else { wish.size }, ..wish }
         g.pull()
@@ -139,6 +141,7 @@ fn pulled_by_hand(mut g: Garden) -> u8 needs { std.sys.Host } {
     g.end()
     if ok { 0 } else { 1 }
 }
+fn form_fits(w: pluck.Wish, f: pluck.Found) -> bool { let all = pluck.forms(w.kind, f); w.form.is_empty() || all.len() == 0 || all.contains(w.form) }
 fn wait_for(mut g: Garden, s: Stage) needs { std.sys.Host } { while g.stage == s { std.sys.Clock.sleep(std.time.millis(100)); g.now = std.perf.now_ns(); g.tend() } }
 
 fn live(mut a: App, mut sh: ui.Window, mut sc: ui.Scene<Msg>) needs { std.sys.Host, std.tasks.Tasks, macbits.Mac, ui.WindowHost, ui.desktop.Host } {
@@ -173,12 +176,14 @@ fn live(mut a: App, mut sh: ui.Window, mut sc: ui.Scene<Msg>) needs { std.sys.Ho
         if now > tended + 90_000_000 { tended = now; a.g.tend() }
         if now > dressed + 1_500_000_000 { dressed = now; let d = macbits.dark(); if d != a.dark { a.dark = d; let _ = sh.set_theme(if d { .Dark } else { .Light }); a.g.rev += 1 } }
         a.answer(mut sh)
+        a.lay(sh)
         // It moves while somebody is there, and comes to rest by itself.
         let want = if a.g.flower.busy || a.g.stage is .Pull || now < stirred + 7_000_000_000 { 1.0 } else { 0.0 }
         a.g.flower.life += (want - a.g.flower.life) * std.f64.min(dt * 2.5, 1.0)
         if a.g.flower.life < 0.01 && want == 0.0 { a.g.flower.life = 0.0 }
         moves = a.g.flower.step(dt, false)
         if a.g.has_thumb && a.cover < 1.0 { a.cover = std.f64.min(a.cover + dt * 3.2, 1.0); moves = true }
+        if a.sheet.glide(dt) { moves = true }
         if moves || a.g.rev != drawn { drawn = a.g.rev; sc.invalidate() }
         let kind = sc.step_host(a, mut sh)
         idle = kind is .Idle
@@ -203,11 +208,12 @@ fn App.take(mut a: App, m: Msg) -> bool needs { std.sys.Fs, std.sys.Process } {
         }
         .Up { x, y } => { a.x = x; a.y = y; let h = a.held; a.held = .None; if h == a.under() { a.g.press(h) } }
         .Away => { a.x = -999.0; a.y = -999.0 }
-        .Text(t) => a.g.type_in(t)
+        .Text(t) => if a.g.reads() { if t == " " { a.sheet.by(SHEET_H - 30.0, true) } } else { a.g.type_in(t) }
+        .Wheel { dy, soft } => if a.g.reads() { a.sheet.by(dy, soft) }
         .Cmd(c) => match c {
             'v' => a.g.wants.push(.Paste)
             'a' => if a.g.stage is .Blank && !a.g.link.is_empty() { a.g.all_chosen = true }
-            'c' => if !a.g.link.is_empty() { a.g.wants.push(.Copy(a.g.link.clone())); a.g.hinted("Copied the link") }
+            'c' => if a.g.reads() { a.g.press(.Side) } else if !a.g.link.is_empty() { a.g.wants.push(.Copy(a.g.link.clone())); a.g.hinted("Copied the link") }
             'n' => if a.g.stage is .Done || a.g.stage is .Bad || a.g.stage is .Found { a.g.fresh() }
             'w' | 'q' => return false
             _ => ()
@@ -220,6 +226,8 @@ fn App.take(mut a: App, m: Msg) -> bool needs { std.sys.Fs, std.sys.Process } {
                 let n = a.g.kinds.len()
                 for i in 0..n { if a.g.kinds[i] == a.g.wish.kind { a.g.press(.Kind(if k is .Left { (i + n - 1) % n } else { (i + 1) % n })); break } }
             }
+            .Up | .Down if a.g.reads() => a.sheet.by(if k is .Up { -57.0 } else { 57.0 }, true)
+            .PageUp | .PageDown | .Home | .End => if a.g.reads() { a.sheet.by(match k { .PageUp => 30.0 - SHEET_H, .PageDown => SHEET_H - 30.0, .Home => 0.0 - a.sheet.tall, _ => a.sheet.tall }, true) }
             .Up | .Down => if a.g.stage is .Found { let (all, on) = a.g.choices(); if all.len() > 0 { a.g.press(.Choice(if k is .Up { if on == 0 { 0 } else { on - 1 } } else { std.num.min(on + 1, all.len() - 1) })) } }
             _ => ()
         }
@@ -299,14 +307,22 @@ fn pose(mut a: App, mut sh: ui.Window, show: str) needs { std.sys.Host, ui.Windo
         "fix" => { let _ = pluck.looked(mut a.g.tools, all); pluck.asked(mut a.g.tools, "yt-dlp (2026.10.14) < 2026.12.12"); a.g.go(.Fix); a.g.said = "Pouring yt-dlp--2026.12.12.arm64_tahoe.bottle.tar.gz" }
         "typed" => { a.g.go(.Blank); a.g.link = "https://www.youtube.com/watch?v=aqz-KE-bpKQ" }
         "read" => { a.g.link = f.url.clone(); a.g.go(.Read) }
-        "found" | "cut" | "words" | "pull" | "done" => {
+        "found" | "cut" | "words" | "cover" | "pull" | "done" | "text" | "subs" => {
             a.g.found = f
             a.g.kinds = [.Video, .Sound, .Words, .Cover]
-            if show == "words" { a.g.wish.kind = .Words }
+            if show == "words" || show == "text" || show == "subs" { a.g.wish.kind = .Words }
+            if show == "cover" { a.g.wish.kind = .Cover; a.g.found.webp = true }
             if show == "cut" { a.g.wish.from = 95.0; a.g.wish.to = 260.0; a.g.wish.size = 1080 }
             if !cover.is_empty() { a.hang(mut sh, cover) }
             a.g.go(.Found)
             if show == "pull" { a.g.go(.Pull); a.g.far = 0.43; a.g.flower.keep(6) }
+            if show == "text" || show == "subs" {
+                let some = std.text.from_utf8_lossy(std.sys.Fs.read(std.sys.Env.var_non_empty("PLUCK_WORDS") ?? "") ?? [])
+                a.g.lines = pluck.to_read(some, show == "subs")
+                a.g.read_n += 1
+                a.g.file = "/x/Big Buck Bunny 60fps 4K, the official Blender Foundation film.${if show == "subs" { "srt" } else { "txt" }}"
+                a.g.go(.Done)
+            }
             if show == "done" { a.g.file = "/x/Big Buck Bunny 60fps 4K, the official Blender Foundation film.mp4"; a.g.go(.Done) }
         }
         "bad" => { a.g.said = "The site thinks this is a robot. Try again later."; a.g.helps = true; a.g.go(.Bad) }

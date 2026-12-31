@@ -1,7 +1,7 @@
 /// Films the window without opening one: somebody's hand is a script, and everything else is what the app really does.
 /// `--film SCRIPT --frames FOLDER`, with `PLUCK_PATH` at tools that only pretend, so that nothing is fetched.
 ///
-///   wait STAGE | rest SECONDS | go X Y SECONDS | down | up | paste LINK | right | mark NAME
+///   wait STAGE | rest SECONDS | go X Y SECONDS | down | up | paste LINK | right | wheel POINTS SECONDS | mark NAME
 namespace pluckapp
 
 priv const STEP: f64 = 0.03333333333
@@ -43,6 +43,7 @@ fn film(mut a: App, mut sh: ui.Window, mut sc: ui.Scene<Msg>, script: str, into:
                 "up" => { held = false; let _ = a.take(Msg.Up { x, y }); true }
                 "paste" => { a.g.pasted(w[1]); marks = "$marks paste"; true }
                 "right" => { let _ = a.take(Msg.Key(ui.KeyIn.Right)); marks = "$marks right"; true }
+                "wheel" => { let _ = a.take(Msg.Wheel { dy: number(w, 1) * STEP / std.f64.max(number(w, 2), STEP), soft: true }); since + STEP >= number(w, 2) }
                 "mark" => { marks = "$marks mark:${w[1]}"; true }
                 _ => true
             }
@@ -57,6 +58,8 @@ fn film(mut a: App, mut sh: ui.Window, mut sc: ui.Scene<Msg>, script: str, into:
         a.g.now = t0 + (n.to_f64() * STEP * 1.0e9).to_u64()
         if n % 3 == 0 { a.g.tend() }
         for w in std.mem.take(mut a.g.wants) { if w is .Picture(p) { a.hang(mut sh, p) } }
+        a.lay(sh)
+        let _ = a.sheet.glide(STEP)
         a.g.flower.life += (1.0 - a.g.flower.life) * STEP * 2.5
         // Half a step twice: the springs of the flower are quick.
         let _ = a.g.flower.step(STEP * 0.5, false)

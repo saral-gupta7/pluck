@@ -39,6 +39,9 @@ pub struct Garden {
     pub kinds: Vec<pluck.Kind> = []
     pub name: str = ""
     pub file: str = ""
+    /// The words that were fetched, to be read here. The number goes up with every new lot.
+    pub lines: Vec<pluck.Line> = []
+    pub read_n: u64 = 0
     pub far: f64 = 0.0
     pub said: str = ""
     pub helps: bool = false
@@ -86,7 +89,7 @@ pub fn Garden.go(mut g: Garden, s: Stage) {
         .Read => (180.0, 164.0, 70.0)
         .Found => (146.0, 357.0, 11.0)
         .Pull => (180.0, 122.0, 58.0)
-        .Done => (180.0, 140.0, 66.0)
+        .Done => if g.reads() { (180.0, 34.0, 17.0) } else { (180.0, 140.0, 66.0) }
         .Bad => (180.0, 140.0, 46.0)
     }
     g.flower.tx = tx
@@ -94,6 +97,9 @@ pub fn Garden.go(mut g: Garden, s: Stage) {
     g.flower.tr = tr
     if !(s is .Pull) { g.flower.grow() }
 }
+
+/// Whether there are words to read. Then they have most of the window.
+pub fn Garden.reads(g: Garden) -> bool { g.stage is .Done && g.wish.kind is .Words && g.lines.len() > 0 }
 
 pub fn Garden.hinted(mut g: Garden, t: str) { g.hint = t.clone(); g.hint_till = g.now + 5_000_000_000; g.rev += 1 }
 
@@ -164,7 +170,8 @@ fn Garden.found_it(mut g: Garden, move f: pluck.Found) needs { std.sys.Process }
     if !f.words.is_empty() { kinds.push(.Words) }
     if !f.thumb.is_empty() { kinds.push(.Cover) }
     if kinds.len() == 0 { kinds.push(.Video) }
-    if !kinds.contains(g.wish.kind) { g.wish.kind = kinds[0]; g.wish.form = "" }
+    if !kinds.contains(g.wish.kind) { g.wish.kind = kinds[0] }
+    if !pluck.forms(g.wish.kind, f).contains(g.wish.form) { g.wish.form = "" }
     g.wish.from = 0.0
     g.wish.to = 0.0
     // The size of last time, or the one below it.
@@ -194,10 +201,14 @@ fn Garden.pulled(mut g: Garden, said: str) needs { std.sys.Fs, std.sys.Process }
         let raw: Vec<u8> = std.sys.Fs.read(at) ?? []
         let text = std.text.from_utf8_lossy(raw)
         let srt = g.wish.form == "srt"
+        g.lines = pluck.to_read(text, srt)
+        g.read_n += 1
         at = "$room/${g.name}.${if srt { "srt" } else { "txt" }}"
         let _ = (try std.sys.Fs.write_atomic(at, if srt { text } else { pluck.plain(text) })).ok()
     }
     if at.is_empty() || !(std.sys.Fs.exists(at) ?? false) { g.fail("yt-dlp said it was done, but there is no file.", true); return }
+    if g.wish.kind is .Cover && g.wish.form == "webp" && !at.ends_with(".webp") { g.sweep_half(); g.go(.Found); g.wish.form = ""; g.hinted("The webp isn’t there after all. Take another one"); return }
+    if g.wish.kind is .Cover && g.wish.form == "heic" { at = pluck.as_heic(at); if at.is_empty() { g.fail("This Mac couldn’t make a heic of it.", false); return } }
     at = pluck.bring_home(at, g.into)
     if at.is_empty() { g.fail("Pluck couldn’t put it into Downloads.", false); return }
     g.sweep_half()
@@ -328,17 +339,14 @@ pub fn Garden.choices(g: Garden) -> (Vec<str>, u64) {
             for i in 0..all.len() { out.push(pluck.size_name(all[i])); if all[i] == g.wish.size { at = i } }
             (move out, at)
         }
-        .Sound => (["mp3", "m4a"], if g.wish.form == "m4a" { 1 } else { 0 })
         .Words => (["Text", "Subtitles"], if g.wish.form == "srt" { 1 } else { 0 })
-        .Cover => ([], 0)
+        _ => { let all = pluck.forms(g.wish.kind, g.found); let at: u64 = 0; for i in 0..all.len() { if all[i] == g.wish.form { at = i } }; (move all, at) }
     }
 }
 fn Garden.choose(mut g: Garden, i: u64) {
     match g.wish.kind {
         .Video => { let all = g.found.choices(); if i < all.len() { g.wish.size = if i == 0 { 0 } else { all[i] } } }
-        .Sound => g.wish.form = if i == 1 { "m4a" } else { "mp3" }
-        .Words => g.wish.form = if i == 1 { "srt" } else { "" }
-        .Cover => ()
+        _ => { let all = pluck.forms(g.wish.kind, g.found); if i < all.len() { g.wish.form = all[i].clone() } }
     }
 }
 pub fn Garden.can_cut(g: Garden) -> bool { g.found.secs >= 2.0 && (g.wish.kind is .Video || g.wish.kind is .Sound) }
